@@ -10,6 +10,7 @@ for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
 import pytest  # noqa: E402
 
 from dexterm.cli import settings as cli_settings  # noqa: E402
+from dexterm.core import config as core_config  # noqa: E402
 from dexterm.core import data as core_data  # noqa: E402
 from dexterm.core import settings as core_settings  # noqa: E402
 
@@ -22,6 +23,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(core_settings, "SETTINGS_FILE_PATH", settings_file)
     monkeypatch.setattr(cli_settings, "SETTINGS_FILE_PATH", settings_file)
     monkeypatch.setattr(core_data, "GLUCOSE_FILE_PATH", glucose_file)
+    monkeypatch.setattr(core_config, "WATCH_STATE_FILE_PATH", tmp_path / "watch_state.json")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
     monkeypatch.setitem(cli_settings.state, "verbose", False)
     monkeypatch.delenv(core_settings.ENV_USERNAME_KEY, raising=False)
     monkeypatch.delenv(core_settings.ENV_PASSWORD_KEY, raising=False)

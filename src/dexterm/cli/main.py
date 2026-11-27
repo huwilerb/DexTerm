@@ -1,6 +1,7 @@
 import typer
 
 from dexterm.cli import glucose
+from dexterm.cli import service
 from dexterm.cli import settings
 
 
@@ -10,6 +11,7 @@ app = typer.Typer(help=help_message)
 
 app.add_typer(glucose.app, name="glucose")
 app.add_typer(settings.app, name="settings")
+app.add_typer(service.app, name="service")
 
 
 @app.callback()

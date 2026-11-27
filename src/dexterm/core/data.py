@@ -1,6 +1,8 @@
 import datetime
 import json
 from typing import Optional
+
+from dexterm.utils.files import atomic_write_json
 from dexterm.core.config import CLIENT_UPDATE_INTERVAL_MINUTES, GLUCOSE_FILE_PATH
 from dexterm.core.dexcom_client import DexcomClient
 from dexterm.core.settings import (
@@ -22,7 +24,7 @@ def read_glucose_data() -> Optional[dict]:
     """Read the cached glucose file"""
 
     if GLUCOSE_FILE_PATH.exists():
-        with GLUCOSE_FILE_PATH.open("r") as file:
+        with GLUCOSE_FILE_PATH.open("r", encoding="utf-8") as file:
             return json.load(file)
 
     return None
@@ -85,14 +87,22 @@ def fetch_latest_glucose(credentials: Credentials) -> GlucoseReading:
     return data
 
 
-def update_glucose_data(settings: Settings, password: Optional[str] = None) -> dict:
-    """Update the glucose data in cache.
+def resolve_credentials(
+    settings: Settings, password: Optional[str] = None
+) -> Credentials:
+    """Credentials to use for API calls.
 
     `password` overrides the configured one for this call only (never saved).
     """
     credentials = settings.credentials.resolved()
     if password:
         credentials.client_password = password
+    return credentials
+
+
+def update_glucose_data(settings: Settings, password: Optional[str] = None) -> dict:
+    """Update the glucose data in cache."""
+    credentials = resolve_credentials(settings, password)
 
     glucose_data = fetch_latest_glucose(credentials)
     formated_data = transform_reading_data(settings.metrics, glucose_data)
@@ -102,6 +112,5 @@ def update_glucose_data(settings: Settings, password: Optional[str] = None) -> d
 
 
 def write_glucose_data(data: dict) -> None:
-    """Write the glucose data to file"""
-    with GLUCOSE_FILE_PATH.open("w") as file:
-        json.dump(data, file, default=serialize_datetime)
+    """Write the glucose data to file (atomically: readers never see half a file)"""
+    atomic_write_json(GLUCOSE_FILE_PATH, data, default=serialize_datetime)
