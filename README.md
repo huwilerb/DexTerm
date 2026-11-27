@@ -29,7 +29,7 @@ providing a seamless experience for managing and tracking blood sugar levels.
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.12 or higher
 - `uv` for dependency management
 
 ### Steps
