@@ -22,9 +22,9 @@ ENV_PASSWORD_KEY = "DEXTERM_PASSWORD"
 class Credentials:
     """Store all credentials settings and logic.
 
-    Values coming from the env file are never stored on this object: they are
-    applied on a copy returned by `resolved()`, so they can't end up written to
-    the settings file.
+    Values coming from the environment (DEXTERM_USERNAME / DEXTERM_PASSWORD)
+    or from the env file are never stored on this object: they are applied on
+    a copy returned by `resolved()`, so they can't end up in the settings file.
     """
 
     envfile_path: Optional[str] = None
@@ -33,20 +33,19 @@ class Credentials:
     user_region: Optional[UserRegion] = None
 
     def resolved(self) -> "Credentials":
-        """Return a copy with the env file values applied.
+        """Return a copy with the environment and env file values applied.
 
         Priority: process environment > env file > settings file.
         """
         creds = replace(self)
-        if self.envfile_path is None:
-            return creds
+        values = {}
+        if self.envfile_path is not None:
+            path = Path(self.envfile_path)
+            if not path.is_file():
+                msg = f"Provided envfile does not exist: {self.envfile_path}"
+                raise FileNotFoundError(msg)
+            values = dotenv_values(path)
 
-        path = Path(self.envfile_path)
-        if not path.is_file():
-            msg = f"Provided envfile does not exist: {self.envfile_path}"
-            raise FileNotFoundError(msg)
-
-        values = dotenv_values(path)
         username = os.getenv(ENV_USERNAME_KEY, values.get(ENV_USERNAME_KEY))
         password = os.getenv(ENV_PASSWORD_KEY, values.get(ENV_PASSWORD_KEY))
 

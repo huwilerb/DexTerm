@@ -1,3 +1,5 @@
+import datetime
+import json
 import subprocess
 import sys
 from unittest import mock
@@ -6,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from dexterm.cli.main import app
+from dexterm.core import data as core_data
 from dexterm.core import settings as core_settings
 from dexterm.core.dexcom_client import UserRegion
 from dexterm.core.settings import get_settings, update_settings
@@ -73,7 +76,7 @@ def test_show_survives_missing_envfile(tmp_path):
 
 
 def test_verbose_user_region_message():
-    result = invoke("settings", "--verbose", "user-region", "ous")
+    result = invoke("--verbose", "settings", "user-region", "ous")
     assert "Updated user_region" in result.output
 
 
@@ -85,18 +88,20 @@ def test_update_without_credentials_fails_cleanly():
     assert "Traceback" not in result.output
 
 
-def test_update_with_password_override(envfile):
+def test_update_with_password_prompt(envfile):
     update_settings("credentials", "envfile_path", str(envfile))
     update_settings("credentials", "user_region", UserRegion.OUS)
 
     with mock.patch("dexterm.core.dexcom_client.Dexcom") as dexcom:
-        dexcom.return_value.get_current_glucose_reading.return_value = make_reading()
-        result = invoke("glucose", "update", "--password", "override", "--print-result")
+        dexcom.return_value.get_latest_glucose_reading.return_value = make_reading()
+        result = invoke(
+            "glucose", "update", "--ask-password", "--print-result", input="override\n"
+        )
 
     assert result.exit_code == 0, result.output
     assert dexcom.call_args.kwargs["username"] == "bob"
     assert dexcom.call_args.kwargs["password"] == "override"
-    assert "'Value': 120" in result.output
+    assert "120 mg/dL →" in result.output
     # Neither the override nor the env file password is persisted
     content = core_settings.SETTINGS_FILE_PATH.read_text()
     assert "override" not in content
@@ -108,7 +113,7 @@ def test_update_when_api_returns_nothing(envfile):
     update_settings("credentials", "user_region", UserRegion.US)
 
     with mock.patch("dexterm.core.dexcom_client.Dexcom") as dexcom:
-        dexcom.return_value.get_current_glucose_reading.return_value = None
+        dexcom.return_value.get_latest_glucose_reading.return_value = None
         result = invoke("glucose", "update")
 
     assert result.exit_code == 1
@@ -123,3 +128,61 @@ def test_python_dash_m_runs_the_cli():
     )
     assert result.returncode == 0
     assert "glucose" in result.stdout
+
+
+def test_update_uses_environment_variables(monkeypatch):
+    monkeypatch.setenv(core_settings.ENV_USERNAME_KEY, "carol")
+    monkeypatch.setenv(core_settings.ENV_PASSWORD_KEY, "from-env")
+    update_settings("credentials", "user_region", UserRegion.US)
+
+    with mock.patch("dexterm.core.dexcom_client.Dexcom") as dexcom:
+        dexcom.return_value.get_latest_glucose_reading.return_value = make_reading()
+        result = invoke("glucose", "update")
+
+    assert result.exit_code == 0, result.output
+    assert dexcom.call_args.kwargs["username"] == "carol"
+    assert dexcom.call_args.kwargs["password"] == "from-env"
+
+
+def write_cache(minutes_ago, unit="mmol_l", value=6.7):
+    now = datetime.datetime.now().astimezone()
+    core_data.write_glucose_data(
+        {
+            "DT": now - datetime.timedelta(minutes=minutes_ago),
+            "WT": now,
+            "Unit": unit,
+            "Value": value,
+            "Trend": 4,
+            "Trend_arrow": "→",
+        }
+    )
+
+
+@pytest.mark.parametrize("command", ["current", "status"])
+def test_read_commands_without_cache(command):
+    result = invoke("glucose", command)
+    assert result.exit_code == 1
+    assert "glucose update" in result.output
+
+
+def test_current_human_and_json():
+    write_cache(minutes_ago=3)
+
+    human = invoke("glucose", "current")
+    assert human.exit_code == 0
+    assert human.output.strip() == "6.7 mmol/L →"
+
+    raw = invoke("glucose", "current", "--json")
+    assert raw.exit_code == 0
+    assert json.loads(raw.output)["Value"] == 6.7
+
+
+@pytest.mark.parametrize("minutes_ago, expected", [(3, "up to date"), (45, "stale")])
+def test_status_reports_freshness(minutes_ago, expected):
+    write_cache(minutes_ago=minutes_ago)
+
+    result = invoke("glucose", "status")
+
+    assert result.exit_code == 0
+    assert expected in result.output
+    assert f"{minutes_ago} min ago" in result.output

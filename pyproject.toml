@@ -1,7 +1,7 @@
 [project]
 name = "dexterm"
 version = "0.1.0"
-description = "Add your description here"
+description = "Monitor Dexcom CGM glucose levels from the terminal"
 readme = "README.md"
 authors = [{ name = "huwilerb", email = "github@blaisehuwiler.ch" }]
 requires-python = ">=3.12"
@@ -9,7 +9,6 @@ dependencies = [
   "platformdirs>=4.3.6",
   "pydexcom>=0.4.1",
   "python-dotenv>=1.0.1",
-  "pyyaml>=6.0.2",
   "rich>=13.9.4",
   "ruamel-yaml>=0.18.10",
   "typer>=0.15.1",

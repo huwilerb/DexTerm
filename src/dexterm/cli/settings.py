@@ -135,9 +135,3 @@ def user_region(
 
     if state["verbose"]:
         print(f"Updated user_region from {old_value} to {new_value}")
-
-
-@app.callback()
-def main(verbose: bool = False):
-    if verbose:
-        state["verbose"] = True

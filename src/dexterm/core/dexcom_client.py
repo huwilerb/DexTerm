@@ -12,6 +12,10 @@ class GlucoseUnit(str, YAMLSerializableEnum):
     mmol_l = "mmol_l"
     mg_dl = "mg_dl"
 
+    @property
+    def label(self) -> str:
+        return {"mmol_l": "mmol/L", "mg_dl": "mg/dL"}[self.value]
+
 
 @yaml_object(yaml)
 class UserRegion(str, YAMLSerializableEnum):
@@ -20,6 +24,8 @@ class UserRegion(str, YAMLSerializableEnum):
     JP = "jp"
 
 
+# Structural type for dexterm.core.settings.Credentials, which can't be
+# imported here without a circular import.
 class Credentials(Protocol):
     client_username: Optional[str]
     client_password: Optional[str]
@@ -42,4 +48,4 @@ class DexcomClient:
         )
 
     def fetch_latest_glucose(self):
-        return self.dexcom.get_current_glucose_reading()
+        return self.dexcom.get_latest_glucose_reading()

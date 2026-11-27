@@ -1,4 +1,5 @@
 import typer
+
 from dexterm.cli import glucose
 from dexterm.cli import settings
 
@@ -9,6 +10,14 @@ app = typer.Typer(help=help_message)
 
 app.add_typer(glucose.app, name="glucose")
 app.add_typer(settings.app, name="settings")
+
+
+@app.callback()
+def main(
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
+):
+    settings.state["verbose"] = verbose
+
 
 if __name__ == "__main__":
     app()

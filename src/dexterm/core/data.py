@@ -1,7 +1,7 @@
 import datetime
 import json
 from typing import Optional
-from dexterm.core.config import GLUCOSE_FILE_PATH
+from dexterm.core.config import CLIENT_UPDATE_INTERVAL_MINUTES, GLUCOSE_FILE_PATH
 from dexterm.core.dexcom_client import DexcomClient
 from dexterm.core.settings import (
     Credentials,
@@ -28,12 +28,40 @@ def read_glucose_data() -> Optional[dict]:
     return None
 
 
+def parse_timestamp(value: str) -> datetime.datetime:
+    """Parse a cached ISO timestamp; naive values are assumed to be local time."""
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return parsed
+
+
+def reading_age(
+    data: dict, now: Optional[datetime.datetime] = None
+) -> datetime.timedelta:
+    """Age of the cached reading (time since Dexcom recorded it)."""
+    now = now or datetime.datetime.now().astimezone()
+    return now - parse_timestamp(data["DT"])
+
+
+def is_stale(data: dict, now: Optional[datetime.datetime] = None) -> bool:
+    """A reading is stale once two update intervals were missed."""
+    limit = datetime.timedelta(minutes=2 * CLIENT_UPDATE_INTERVAL_MINUTES)
+    return reading_age(data, now) > limit
+
+
+def format_reading(data: dict) -> str:
+    """One-line human readable reading, e.g. `6.7 mmol/L →`."""
+    unit = GlucoseUnit(data["Unit"]).label
+    return f"{data['Value']} {unit} {data['Trend_arrow']}"
+
+
 def transform_reading_data(metrics: Metrics, data: GlucoseReading) -> dict:
     """Transform the reading with specific metrics"""
     results = {}
 
     results["DT"] = data.datetime
-    results["WT"] = datetime.datetime.now()
+    results["WT"] = datetime.datetime.now().astimezone()
     results["Unit"] = metrics.glucose_unit
 
     if metrics.glucose_unit == GlucoseUnit.mg_dl:
@@ -52,7 +80,7 @@ def fetch_latest_glucose(credentials: Credentials) -> GlucoseReading:
     client = DexcomClient(credentials)
     data = client.fetch_latest_glucose()
     if data is None:
-        msg = "The API didn't return any data (no reading in the last 10 minutes)"
+        msg = "The API didn't return any data (no reading in the last 24 hours)"
         raise ValueError(msg)
     return data
 

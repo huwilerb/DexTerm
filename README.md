@@ -1,6 +1,6 @@
 # DexTerm 🩸🖥️
 
-![](./imgs/dexterm.jpeg)
+![DexTerm](./doc/imgs/dexterm.jpeg)
 DexTerm is a Terminal User Interface (TUI) and a Command Line Interface (CLI)
 designed to monitor and visualize glucose levels using the Dexcom API.
 It allows users to fetch, display, and plot glucose data directly in the terminal,
@@ -45,15 +45,51 @@ providing a seamless experience for managing and tracking blood sugar levels.
 2. **Install dependencies**
 
    ```bash
-   uv install
+   uv sync
    ```
 
-3. **Configure Dexcom API credentials**
+   The `dexterm` command is then available with `uv run dexterm`, or directly
+   once the virtual environment is activated (`source .venv/bin/activate`).
 
-   The CLI has an endpoint for configuration. You can show help with:
+## Usage
 
-   ```bash
-   dexterm settings --help
-   ```
+### Configure your Dexcom account
 
-   More information about the CLI API in the documentation.
+```bash
+dexterm settings username <your-dexcom-username>
+dexterm settings user-region ous      # us, ous (outside US) or jp
+dexterm settings glucose-unit mmol_l  # mg_dl (default) or mmol_l
+dexterm settings show                 # check that "Credentials validity" is True
+```
+
+Every setting command accepts `--reset` to restore its default value, and
+`dexterm settings reset` removes the whole settings file.
+
+The password is never stored by DexTerm. Provide it in one of these ways:
+
+- **Env file**: put `DEXTERM_USERNAME=...` and `DEXTERM_PASSWORD=...` in a file
+  and point DexTerm to it with `dexterm settings envfile path/to/file.env`.
+- **Environment variables**: export `DEXTERM_USERNAME` / `DEXTERM_PASSWORD`
+  (they take precedence over the env file).
+- **Prompt**: `dexterm glucose update --ask-password` asks for it (hidden input).
+
+### Fetch and read glucose data
+
+```bash
+dexterm glucose update          # fetch the latest reading and cache it
+dexterm glucose current         # e.g. "6.7 mmol/L →"
+dexterm glucose current --json  # raw cached data, for scripts
+dexterm glucose status          # age of the cached reading, stale or not
+```
+
+`current` and `status` only read the cache, so they are fast and work offline;
+they exit with code 1 when no data has been fetched yet.
+
+Add `--verbose` (or `-v`) before the sub-command for more output, e.g.
+`dexterm -v settings username alice`.
+
+## Development
+
+```bash
+uv run pytest
+```

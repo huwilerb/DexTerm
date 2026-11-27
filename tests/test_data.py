@@ -42,3 +42,21 @@ def test_cache_roundtrip():
 def test_client_reports_missing_credentials():
     with pytest.raises(ValueError, match="username, password, user region"):
         DexcomClient(Credentials())
+
+
+def test_format_reading():
+    cached = {"Value": 120, "Unit": "mg_dl", "Trend_arrow": "↑"}
+    assert data.format_reading(cached) == "120 mg/dL ↑"
+
+
+def test_staleness_threshold():
+    now = datetime.datetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+    fresh = {"DT": "2026-01-01T11:52:00+00:00"}
+    stale = {"DT": "2026-01-01T11:45:00+00:00"}
+    assert not data.is_stale(fresh, now)
+    assert data.is_stale(stale, now)
+
+
+def test_naive_timestamps_from_old_caches_are_accepted():
+    parsed = data.parse_timestamp("2025-04-25T10:00:00")
+    assert parsed.tzinfo is not None
