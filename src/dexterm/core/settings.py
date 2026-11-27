@@ -1,9 +1,9 @@
-from dataclasses import dataclass, field
-from typing import Any, Literal, Optional, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Any, List, Literal, Optional, Tuple
 from pathlib import Path
 import os
 import rich.repr
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from ruamel.yaml import YAML, yaml_object
 
 from dexterm.core.config import SETTINGS_FILE_PATH
@@ -13,45 +13,64 @@ from dexterm.core.dexcom_client import GlucoseUnit, UserRegion
 yaml = YAML()
 
 
+ENV_USERNAME_KEY = "DEXTERM_USERNAME"
+ENV_PASSWORD_KEY = "DEXTERM_PASSWORD"
+
+
 @yaml_object(yaml)
 @dataclass
 class Credentials:
-    """Store all crendentials settings and logic"""
+    """Store all credentials settings and logic.
+
+    Values coming from the env file are never stored on this object: they are
+    applied on a copy returned by `resolved()`, so they can't end up written to
+    the settings file.
+    """
 
     envfile_path: Optional[str] = None
     client_username: Optional[str] = None
     client_password: Optional[str] = None
     user_region: Optional[UserRegion] = None
 
-    def __post_init__(self):
-        self.load_from_dotenv()
+    def resolved(self) -> "Credentials":
+        """Return a copy with the env file values applied.
 
-    def load_from_dotenv(self) -> None:
+        Priority: process environment > env file > settings file.
+        """
+        creds = replace(self)
         if self.envfile_path is None:
-            return
-        if Path(self.envfile_path).exists():
-            load_dotenv(self.envfile_path)
-            username = os.getenv("DEXTERM_USERNAME")
-            password = os.getenv("DEXTERM_PASSWORD")
-        else:
-            msg = f"Provided envfile do not exists: {self.envfile_path}"
+            return creds
+
+        path = Path(self.envfile_path)
+        if not path.is_file():
+            msg = f"Provided envfile does not exist: {self.envfile_path}"
             raise FileNotFoundError(msg)
 
+        values = dotenv_values(path)
+        username = os.getenv(ENV_USERNAME_KEY, values.get(ENV_USERNAME_KEY))
+        password = os.getenv(ENV_PASSWORD_KEY, values.get(ENV_PASSWORD_KEY))
+
         if username is not None:
-            self.client_username = username
+            creds.client_username = username
         if password is not None:
-            self.client_password = password
+            creds.client_password = password
+
+        return creds
+
+    @property
+    def missing_fields(self) -> List[str]:
+        missing = []
+        if self.client_username is None:
+            missing.append("username")
+        if self.client_password is None:
+            missing.append("password")
+        if self.user_region is None:
+            missing.append("user region")
+        return missing
 
     @property
     def is_valid(self) -> bool:
-        if self.client_username is None:
-            return False
-        if self.client_password is None:
-            return False
-        if self.user_region is None:
-            return False
-
-        return True
+        return not self.missing_fields
 
 
 @yaml_object(yaml)
@@ -70,30 +89,35 @@ class Settings:
 
     def __rich_repr__(self) -> rich.repr.Result:
         envfile_path = self.credentials.envfile_path
+        try:
+            creds = self.credentials.resolved()
+        except FileNotFoundError:
+            creds = self.credentials
+
         if envfile_path is None:
             yield "Env file set", False
         else:
             yield "Env file set", True
             yield "Env file path", envfile_path
-            yield "Env file exists", Path(envfile_path).exists()
+            yield "Env file exists", Path(envfile_path).is_file()
 
-        username = self.credentials.client_username
+        username = creds.client_username
         if username is None:
             yield "Username set", False
         else:
             yield "Username set", True
             yield "Username value", username
 
-        yield "Password set", self.credentials.client_password is not None
+        yield "Password set", creds.client_password is not None
 
-        user_region = self.credentials.user_region
+        user_region = creds.user_region
         if user_region is None:
             yield "User region set", False
         else:
             yield "User region set", True
             yield "User region value", user_region.value
 
-        yield "Credentails validity", self.credentials.is_valid
+        yield "Credentials validity", creds.is_valid
         yield "Glucose unit value", self.metrics.glucose_unit.value
 
 

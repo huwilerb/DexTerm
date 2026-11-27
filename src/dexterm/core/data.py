@@ -47,20 +47,26 @@ def transform_reading_data(metrics: Metrics, data: GlucoseReading) -> dict:
     return results
 
 
-def fetch_latest_glucose(creditentials: Credentials) -> GlucoseReading:
+def fetch_latest_glucose(credentials: Credentials) -> GlucoseReading:
     """Fetch the latest glucose reading from API"""
-    client = DexcomClient(creditentials)
+    client = DexcomClient(credentials)
     data = client.fetch_latest_glucose()
     if data is None:
-        msg = "The API didn't returned any data"
+        msg = "The API didn't return any data (no reading in the last 10 minutes)"
         raise ValueError(msg)
     return data
 
 
-def update_glucose_data(settings: Settings) -> dict:
-    """Update the glucose data in cache"""
+def update_glucose_data(settings: Settings, password: Optional[str] = None) -> dict:
+    """Update the glucose data in cache.
 
-    glucose_data = fetch_latest_glucose(settings.credentials)
+    `password` overrides the configured one for this call only (never saved).
+    """
+    credentials = settings.credentials.resolved()
+    if password:
+        credentials.client_password = password
+
+    glucose_data = fetch_latest_glucose(credentials)
     formated_data = transform_reading_data(settings.metrics, glucose_data)
     write_glucose_data(formated_data)
 

@@ -1,6 +1,6 @@
 from pathlib import Path
 import typer
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 from rich import print
 
 from dexterm.core.settings import get_settings, update_settings
@@ -9,6 +9,19 @@ from dexterm.core.dexcom_client import GlucoseUnit, UserRegion
 
 app = typer.Typer()
 state = {"verbose": False}
+
+
+def _pick_value(value: Any, reset: bool, default: Any = None) -> Any:
+    """Return the value to store, refusing to silently erase a setting."""
+    if reset:
+        if value is not None:
+            raise typer.BadParameter("Give either a value or --reset, not both.")
+        return default
+    if value is None:
+        raise typer.BadParameter(
+            "Missing value. Pass a value, or --reset to restore the default."
+        )
+    return value
 
 
 @app.command()
@@ -24,7 +37,7 @@ def reset():
     reset = typer.confirm("Are you sure you want to reset user settings ?")
 
     if not reset:
-        typer.Abort()
+        raise typer.Abort()
 
     Path(SETTINGS_FILE_PATH).unlink(missing_ok=True)
 
@@ -40,10 +53,7 @@ def username(
     reset: Annotated[bool, typer.Option()] = False,
 ):
     """Update the client username. --reset to factory reset"""
-    if reset:
-        _username = None
-    else:
-        _username = username
+    _username = _pick_value(username, reset)
 
     old_value, new_value = update_settings(
         "credentials",
@@ -71,10 +81,9 @@ def envfile(
     reset: Annotated[bool, typer.Option()] = False,
 ):
     """Update the envfile. --reset to factory reset"""
-    if reset:
-        _envfile = None
-    else:
-        _envfile = str(envfile)
+    _envfile = _pick_value(envfile, reset)
+    if _envfile is not None:
+        _envfile = str(_envfile)
 
     old_value, new_value = update_settings(
         "credentials",
@@ -95,10 +104,7 @@ def glucose_unit(
     reset: Annotated[bool, typer.Option()] = False,
 ):
     """Update the glucose unit. --reset to factory reset"""
-    if reset:
-        _glucose_unit = GlucoseUnit.mg_dl
-    else:
-        _glucose_unit = glucose_unit
+    _glucose_unit = _pick_value(glucose_unit, reset, default=GlucoseUnit.mg_dl)
 
     old_value, new_value = update_settings(
         "metrics",
@@ -119,10 +125,7 @@ def user_region(
     reset: Annotated[bool, typer.Option()] = False,
 ):
     """Update the user region. --reset to factory reset"""
-    if reset:
-        _user_region = None
-    else:
-        _user_region = user_region
+    _user_region = _pick_value(user_region, reset)
 
     old_value, new_value = update_settings(
         "credentials",
@@ -131,7 +134,7 @@ def user_region(
     )
 
     if state["verbose"]:
-        print(f"Updated glucose_unit from {old_value} to {new_value}")
+        print(f"Updated user_region from {old_value} to {new_value}")
 
 
 @app.callback()

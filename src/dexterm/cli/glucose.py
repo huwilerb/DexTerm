@@ -1,8 +1,9 @@
 import typer
-
-from dexterm.core.data import read_glucose_data, update_glucose_data
+from pydexcom.errors import DexcomError
+from rich import print
 from typing_extensions import Annotated
 
+from dexterm.core.data import read_glucose_data, update_glucose_data
 from dexterm.core.settings import get_settings
 
 
@@ -29,16 +30,17 @@ def update(
         bool, typer.Option(help="Print the results once finished")
     ] = False,
     password: Annotated[
-        str, typer.Option(help="Pass the password to the settings")
+        str, typer.Option(help="Password to use for this call only (not saved)")
     ] = "",
 ):
     """Update the CGM value to cache"""
     settings = get_settings()
 
-    if password != "":
-        settings.creditentials.client_password = password
-
-    data = update_glucose_data(settings)
+    try:
+        data = update_glucose_data(settings, password=password or None)
+    except (ValueError, FileNotFoundError, DexcomError) as error:
+        print(f"[red]Error:[/red] {error}")
+        raise typer.Exit(code=1)
 
     if print_result:
         typer.echo(data)
