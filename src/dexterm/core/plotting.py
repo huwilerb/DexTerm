@@ -13,6 +13,7 @@ from dexterm.core.config import (
 )
 from dexterm.core.dexcom_client import GlucoseUnit
 from dexterm.core.history import StoredReading, to_unit
+from dexterm.core.profile import ProfileBin
 
 READING_INTERVAL = datetime.timedelta(minutes=CLIENT_UPDATE_INTERVAL_MINUTES)
 # Above this interval between two readings, the curve is broken instead of
@@ -138,3 +139,70 @@ def sparkline(
             level = round((value - bottom) / span * top_level)
             chars.append(SPARK_LEVELS[max(0, min(top_level, level))])
     return "".join(chars)
+
+
+def _segments(bins: Sequence[ProfileBin]) -> List[List[ProfileBin]]:
+    """Runs of consecutive bins that have percentiles."""
+    segments: List[List[ProfileBin]] = []
+    current: List[ProfileBin] = []
+    for item in bins:
+        if item.has_data:
+            current.append(item)
+        elif current:
+            segments.append(current)
+            current = []
+    if current:
+        segments.append(current)
+    return segments
+
+
+PROFILE_LEGEND = "█ median   ▒ 25-75% of values   · 5-95% of values   ─ target range"
+
+
+def render_profile(
+    bins: Sequence[ProfileBin],
+    unit: GlucoseUnit,
+    *,
+    width: int,
+    height: int,
+    color: bool = True,
+    target_low_mg_dl: int = TARGET_LOW_MG_DL,
+    target_high_mg_dl: int = TARGET_HIGH_MG_DL,
+) -> str:
+    """Percentile bands and median over the 24 hours of a day, as a string."""
+    plt.terminal.limit(width=False, height=False)
+    fig = plt.figure
+    fig.clear()
+    fig.theme("simple")
+    fig.plot_size(width, height)
+    fig.title(f"Daily profile ({unit.label})")
+
+    def signal(items, p, char, color_name):
+        xs = [item.start_minute for item in items]
+        ys = [to_unit(item.percentiles[p], unit) for item in items]
+        return fig.signal(xs, ys, marker=plt.marker(char, plt.pixel(foreground=color_name)))
+
+    values = []
+    for items in _segments(bins):
+        # Each band: vertical lines from its upper curve down to its lower one
+        for (top, bottom, char, color_name) in ((95, 5, "·", "blue"), (75, 25, "▒", "cyan")):
+            upper = signal(items, top, char, color_name)
+            upper.fill(signal(items, bottom, char, color_name))
+            fig.draw(upper)
+        median = signal(items, 50, "█", "white")
+        median.lines()
+        fig.draw(median)
+        values += [to_unit(item.percentiles[p], unit) for item in items for p in (5, 95)]
+
+    low = to_unit(target_low_mg_dl, unit)
+    high = to_unit(target_high_mg_dl, unit)
+    fig.line(low, pixel=plt.pixel(foreground="red"))
+    fig.line(high, pixel=plt.pixel(foreground="yellow"))
+
+    margin = to_unit(10, unit)
+    fig.ruler("x").lim(0, 24 * 60)
+    hours = range(0, 25, 3)
+    fig.ruler("x").ticks([h * 60 for h in hours], [f"{h:02d}:00" for h in hours])
+    fig.ruler("y").lim(min(values + [low]) - margin, max(values + [high]) + margin)
+
+    return fig.build().string(colorless=not color) + "\n" + PROFILE_LEGEND

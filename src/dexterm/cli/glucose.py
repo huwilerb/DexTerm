@@ -34,7 +34,13 @@ from dexterm.core.history import (
 )
 from dexterm.core import notify
 from dexterm.core.alarms import AlarmKind, Event, Notification
-from dexterm.core.plotting import render_plot, sparkline
+from dexterm.core.plotting import render_plot, render_profile, sparkline
+from dexterm.core.profile import (
+    MIN_VALUES_PER_BIN,
+    PERCENTILES,
+    compute_profile,
+    days_with_data,
+)
 from dexterm.core.poller import FatalPollError, Poller
 from dexterm.core.settings import Metrics, get_settings
 from dexterm.core.state import active_watcher, read_watch_state
@@ -434,5 +440,133 @@ def plot(
         width=width or terminal.columns,
         height=height or max(12, min(terminal.lines - 4, 30)),
         color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,
+    )
+    typer.echo(chart)
+
+
+class ProfileFormat(str, Enum):
+    chart = "chart"
+    table = "table"
+    json = "json"
+    csv = "csv"
+
+
+# Below this, the profile may not represent usual days
+PROFILE_MIN_DAYS = 14
+PROFILE_MIN_COVERAGE = 0.7
+
+
+def _profile_rows(bins):
+    for item in bins:
+        row = {"time": item.label, "count": item.count}
+        for p in PERCENTILES:
+            value = item.percentiles.get(p)
+            row[f"p{p}_mg_dl"] = None if value is None else round(value, 1)
+        for name in ("below_range", "in_range", "above_range"):
+            value = getattr(item, name)
+            row[name] = None if value is None else round(value, 3)
+        yield row
+
+
+@app.command()
+def profile(
+    since: Since = None,
+    start: From = None,
+    end: To = None,
+    output: Annotated[
+        ProfileFormat, typer.Option("--format", help="Output format")
+    ] = ProfileFormat.chart,
+    width: Annotated[
+        Optional[int], typer.Option(min=40, help="Chart width (default: terminal)")
+    ] = None,
+    height: Annotated[
+        Optional[int], typer.Option(min=10, help="Chart height (default: terminal)")
+    ] = None,
+):
+    """Daily profile: all days of a period overlaid on 24 h (default: 14 days)"""
+    start, end = _period_or_exit(since, start, end, default="14d")
+    with open_history() as db:
+        readings = get_readings(db, start, end)
+        history_start = first_reading_time(db)
+
+    metrics = get_settings().metrics
+    unit = metrics.glucose_unit
+    targets = {
+        "target_low_mg_dl": metrics.target_low_mg_dl,
+        "target_high_mg_dl": metrics.target_high_mg_dl,
+    }
+    summary = compute_stats(readings, start, end, history_start=history_start, **targets)
+    days = days_with_data(readings)
+    hourly = compute_profile(readings, bin_minutes=60, smooth=False, **targets)
+
+    if output == ProfileFormat.json:
+        typer.echo(
+            json.dumps(
+                {
+                    "start": start.astimezone().isoformat(),
+                    "end": end.astimezone().isoformat(),
+                    "days_with_data": days,
+                    "coverage": None if summary is None else round(summary.coverage, 3),
+                    "bin_minutes": 60,
+                    "bins": list(_profile_rows(hourly)),
+                }
+            )
+        )
+        return
+    if output == ProfileFormat.csv:
+        rows = list(_profile_rows(hourly))
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+        typer.echo(buffer.getvalue(), nl=False)
+        return
+
+    period = f"{start.astimezone():%Y-%m-%d %H:%M} → {end.astimezone():%Y-%m-%d %H:%M}"
+    if summary is None:
+        print(f"No readings between {period}.")
+        return
+
+    print(
+        f"Daily profile, {period}: {days} days with data, "
+        f"{summary.coverage:.0%} of the expected readings"
+    )
+    if end - start < datetime.timedelta(days=PROFILE_MIN_DAYS) or summary.coverage < PROFILE_MIN_COVERAGE:
+        print(
+            f"[yellow]Less than {PROFILE_MIN_DAYS} days or {PROFILE_MIN_COVERAGE:.0%} of the "
+            "readings: this profile may not represent your usual days.[/yellow]"
+        )
+
+    if output == ProfileFormat.table:
+        table = Table()
+        table.add_column("Hour")
+        table.add_column("n", justify="right")
+        for name in ("5%", "25%", "Median", "75%", "95%"):
+            table.add_column(name, justify="right")
+        table.add_column("Below", justify="right")
+        table.add_column("In range", justify="right")
+        table.add_column("Above", justify="right")
+        for item in hourly:
+            values = [
+                "-" if not item.has_data else _colored_value(round(item.percentiles[p]), metrics)
+                for p in PERCENTILES
+            ]
+            ranges = [
+                "-" if value is None else f"{value:.0%}"
+                for value in (item.below_range, item.in_range, item.above_range)
+            ]
+            table.add_row(item.label, str(item.count), *values, *ranges)
+        print(table)
+        print(f"Values in {unit.label}. Hours with fewer than {MIN_VALUES_PER_BIN} readings show '-'.")
+        return
+
+    terminal = shutil.get_terminal_size((100, 30))
+    chart = render_profile(
+        compute_profile(readings, bin_minutes=15, smooth=True, **targets),
+        unit,
+        width=width or terminal.columns,
+        height=height or max(14, min(terminal.lines - 6, 30)),
+        color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,
+        **targets,
     )
     typer.echo(chart)

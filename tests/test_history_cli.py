@@ -163,3 +163,51 @@ def test_current_with_sparkline(stored):
 
     data = json.loads(invoke("glucose", "current", "--spark", "--json").output)
     assert len(data["Sparkline"]) == 24
+
+
+@pytest.fixture
+def two_weeks():
+    """14 days of readings every 5 minutes, ending 10 minutes ago."""
+    readings = [
+        reading_at(NOW - datetime.timedelta(minutes=10 + 5 * i), mg_dl=100 + (i % 40))
+        for i in range(14 * 288)
+    ]
+    with history.open_history() as db:
+        history.add_readings(db, readings)
+
+
+def test_profile_chart(two_weeks):
+    result = invoke("glucose", "profile", "--width", "80", "--height", "16")
+
+    assert result.exit_code == 0, result.output
+    assert "Daily profile" in result.output
+    assert "median" in result.output
+    assert "may not represent" not in result.output
+
+
+def test_profile_warns_on_short_periods(two_weeks):
+    assert "may not represent" in invoke("glucose", "profile", "--since", "3d").output
+
+
+def test_profile_table(two_weeks):
+    result = invoke("glucose", "profile", "--format", "table")
+    assert result.exit_code == 0
+    assert "Median" in result.output
+    assert "23:00" in result.output
+
+
+def test_profile_json_and_csv(two_weeks):
+    data = json.loads(invoke("glucose", "profile", "--format", "json").output)
+    assert data["bin_minutes"] == 60
+    assert len(data["bins"]) == 24
+    assert data["bins"][0]["time"] == "00:00"
+    assert data["bins"][0]["count"] > 0
+    assert data["coverage"] > 0.9
+
+    rows = list(csv.DictReader(io.StringIO(invoke("glucose", "profile", "--format", "csv").output)))
+    assert len(rows) == 24
+    assert rows[12]["p50_mg_dl"]
+
+
+def test_profile_without_readings():
+    assert "No readings" in invoke("glucose", "profile").output

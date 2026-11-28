@@ -63,3 +63,23 @@ def test_render_plot_with_color_and_out_of_range_values():
     end = T0 + datetime.timedelta(minutes=10)
     chart = render_plot(readings, T0, end, GlucoseUnit.mg_dl, width=50, height=12, color=True)
     assert "\x1b[" in chart
+
+
+def test_render_profile():
+    from dexterm.core.plotting import PROFILE_LEGEND, render_profile
+    from dexterm.core.profile import compute_profile
+
+    readings = [
+        StoredReading(T0 + datetime.timedelta(days=day, minutes=5 * i), 100 + i + day, 4)
+        for day in range(6)
+        for i in range(48)
+    ]
+    bins = compute_profile(readings, tz=datetime.timezone.utc)
+
+    chart = render_profile(bins, GlucoseUnit.mg_dl, width=80, height=18, color=False)
+
+    lines = chart.splitlines()
+    assert "Daily profile (mg/dL)" in lines[0]
+    assert lines[-1] == PROFILE_LEGEND
+    assert "00:00" in chart and "24:00" in chart
+    assert "█" in chart and "▒" in chart

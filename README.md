@@ -125,6 +125,22 @@ readings are missing for more than 10 minutes, instead of drawing a straight
 line over the gap. Colors are disabled when the output is not a terminal or
 when `NO_COLOR` is set.
 
+### Daily profile
+
+```bash
+dexterm glucose profile                  # last 14 days overlaid on 24 hours
+dexterm glucose profile --since 30d
+dexterm glucose profile --format table   # one row per hour; also json, csv
+```
+
+Like the ambulatory glucose profile (AGP) of CGM reports, readings are grouped
+by time of day (15-minute bins for the chart, hourly for the table and the
+exports) and each group shows its median, the band holding the middle half of
+the values (25–75 %) and the band holding nearly all of them (5–95 %). The
+table also gives the time below, in and above the target range for each hour.
+Groups with fewer than 5 readings are left empty, and a warning tells when the
+period is shorter than 14 days or has less than 70 % of the expected readings.
+
 `dexterm glucose current --spark` prints something like `6.7 mmol/L → ▃▄▅▅▆▅▄▃`:
 one block per 5 minutes over the last 2 hours (blank when a reading is
 missing), handy in a status bar since it only reads local data.
