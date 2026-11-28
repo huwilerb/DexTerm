@@ -131,3 +131,35 @@ def test_update_stores_the_last_24_hours(envfile):
     assert "(0 new readings in history)" in second.output
     rows = json.loads(invoke("glucose", "history", "--format", "json").output)
     assert len(rows) == 4
+
+
+def test_plot(stored):
+    result = invoke("glucose", "plot", "--since", "2h", "--width", "70", "--height", "14")
+
+    assert result.exit_code == 0, result.output
+    assert "Glucose (mg/dL)" in result.output
+    assert "\x1b[" not in result.output  # not a terminal: no colors
+
+
+def test_plot_without_readings():
+    result = invoke("glucose", "plot")
+    assert result.exit_code == 0
+    assert "No readings" in result.output
+
+
+def test_plot_rejects_tiny_sizes():
+    assert invoke("glucose", "plot", "--width", "5").exit_code == 2
+
+
+def test_current_with_sparkline(stored):
+    from .test_cli import write_cache
+
+    write_cache(minutes_ago=10)
+
+    text = invoke("glucose", "current", "--spark").output.strip()
+    value, spark = text.split(" → ")
+    assert value == "6.7 mmol/L"
+    assert len(spark.rstrip()) <= 24 and spark.strip()
+
+    data = json.loads(invoke("glucose", "current", "--spark", "--json").output)
+    assert len(data["Sparkline"]) == 24

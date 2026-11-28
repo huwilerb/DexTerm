@@ -21,7 +21,7 @@ providing a seamless experience for managing and tracking blood sugar levels.
 - **Historical Data**: Keep every reading locally, view and summarize it over
   customizable time ranges.✅
 - **Terminal Plotting**: Visualize glucose data directly in the terminal using
-  `plotille`.❌
+  `plotext`, plus one-line sparklines.✅
 - **Alarms and Notifications**: Set alarms for high/low glucose levels
   (feature in development).❌
 
@@ -79,6 +79,7 @@ The password is never stored by DexTerm. Provide it in one of these ways:
 dexterm glucose update          # fetch the last 24 hours (history + latest value)
 dexterm glucose current         # e.g. "6.7 mmol/L →"
 dexterm glucose current --json  # raw cached data, for scripts
+dexterm glucose current --spark # adds a sparkline of the last 2 hours
 dexterm glucose status          # age of the cached reading, watcher state
 ```
 
@@ -106,6 +107,24 @@ dexterm glucose stats --since 30d --json
 min/max, and the time below, in and above the standard target range
 (70–180 mg/dL, i.e. 3.9–10.0 mmol/L). Values are stored in mg/dL and shown in
 your configured unit.
+
+### Charts
+
+```bash
+dexterm glucose plot                         # last 24 hours
+dexterm glucose plot --since 3d              # same period options as history
+dexterm glucose plot --width 120 --height 30 # default: terminal size
+```
+
+The chart shows the target range (70–180 mg/dL, 3.9–10.0 mmol/L) as two
+lines, low values in red and high values in yellow. The curve is broken where
+readings are missing for more than 10 minutes, instead of drawing a straight
+line over the gap. Colors are disabled when the output is not a terminal or
+when `NO_COLOR` is set.
+
+`dexterm glucose current --spark` prints something like `6.7 mmol/L → ▃▄▅▅▆▅▄▃`:
+one block per 5 minutes over the last 2 hours (blank when a reading is
+missing), handy in a status bar since it only reads local data.
 
 ### Automatic updates
 

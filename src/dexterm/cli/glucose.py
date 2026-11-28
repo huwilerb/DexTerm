@@ -3,7 +3,10 @@ import datetime
 import io
 import json
 import logging
+import os
+import shutil
 import signal
+import sys
 from enum import Enum
 from typing import Annotated, List, Optional
 
@@ -33,6 +36,7 @@ from dexterm.core.history import (
     get_readings,
     open_history,
 )
+from dexterm.core.plotting import render_plot, sparkline
 from dexterm.core.poller import FatalPollError, Poller
 from dexterm.core.settings import get_settings
 from dexterm.core.state import active_watcher, read_watch_state
@@ -58,6 +62,9 @@ To = Annotated[
     Optional[datetime.datetime],
     typer.Option("--to", formats=_DATE_FORMATS, help="End of the period (local time)"),
 ]
+
+
+SPARK_WINDOW = datetime.timedelta(hours=2)
 
 
 class OutputFormat(str, Enum):
@@ -141,11 +148,24 @@ def current(
     as_json: Annotated[
         bool, typer.Option("--json", help="Print the raw cached data as JSON")
     ] = False,
+    spark: Annotated[
+        bool, typer.Option("--spark", help="Add a sparkline of the last 2 hours")
+    ] = False,
 ):
     """Display the current CGM value"""
     data = _read_cache_or_exit()
+    line = None
+    if spark:
+        end = datetime.datetime.now().astimezone()
+        start = end - SPARK_WINDOW
+        line = sparkline(_load_readings(start, end), start, end)
+
     if as_json:
+        if line is not None:
+            data["Sparkline"] = line
         typer.echo(json.dumps(data, ensure_ascii=False))
+    elif line is not None:
+        typer.echo(f"{format_reading(data)} {line}")
     else:
         typer.echo(format_reading(data))
 
@@ -364,3 +384,37 @@ def stats(
     width = max(len(name) for name, _ in rows) + 2
     for name, value in rows:
         print(f"{name + ':':<{width}}{value}")
+
+
+@app.command()
+def plot(
+    since: Since = None,
+    start: From = None,
+    end: To = None,
+    width: Annotated[
+        Optional[int], typer.Option(min=30, help="Width in columns (default: terminal)")
+    ] = None,
+    height: Annotated[
+        Optional[int], typer.Option(min=8, help="Height in rows (default: terminal)")
+    ] = None,
+):
+    """Plot the glucose curve of a period (default: last 24 hours)"""
+    start, end = _period_or_exit(since, start, end, default="24h")
+    readings = _load_readings(start, end)
+    if not readings:
+        period = f"{start.astimezone():%Y-%m-%d %H:%M} → {end.astimezone():%Y-%m-%d %H:%M}"
+        print(f"No readings between {period}.")
+        return
+
+    terminal = shutil.get_terminal_size((100, 30))
+    unit = get_settings().metrics.glucose_unit
+    chart = render_plot(
+        readings,
+        start,
+        end,
+        unit,
+        width=width or terminal.columns,
+        height=height or max(12, min(terminal.lines - 4, 30)),
+        color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,
+    )
+    typer.echo(chart)

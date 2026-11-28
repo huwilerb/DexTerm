@@ -7,6 +7,7 @@ authors = [{ name = "huwilerb", email = "github@blaisehuwiler.ch" }]
 requires-python = ">=3.12"
 dependencies = [
   "platformdirs>=4.3.6",
+  "plotext>=6.1.0",
   "pydexcom>=0.4.1",
   "python-dotenv>=1.0.1",
   "requests>=2.32.3",
