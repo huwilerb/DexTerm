@@ -18,8 +18,8 @@ providing a seamless experience for managing and tracking blood sugar levels.
 - **Read last measurement**: Read last fetched measurement and use them with other
   terminal tools. ✅
 - **Real-time Data Fetching**: Automatically fetch glucose data every 5 minutes.✅
-- **Historical Data**: View and plot historical glucose data over customizable
-  time ranges.❌
+- **Historical Data**: Keep every reading locally, view and summarize it over
+  customizable time ranges.✅
 - **Terminal Plotting**: Visualize glucose data directly in the terminal using
   `plotille`.❌
 - **Alarms and Notifications**: Set alarms for high/low glucose levels
@@ -76,7 +76,7 @@ The password is never stored by DexTerm. Provide it in one of these ways:
 ### Fetch and read glucose data
 
 ```bash
-dexterm glucose update          # fetch the latest reading and cache it
+dexterm glucose update          # fetch the last 24 hours (history + latest value)
 dexterm glucose current         # e.g. "6.7 mmol/L →"
 dexterm glucose current --json  # raw cached data, for scripts
 dexterm glucose status          # age of the cached reading, watcher state
@@ -85,9 +85,32 @@ dexterm glucose status          # age of the cached reading, watcher state
 `current` and `status` only read the cache, so they are fast and work offline;
 they exit with code 1 when no data has been fetched yet.
 
+### History and statistics
+
+Dexcom only serves the last 24 hours, so DexTerm keeps every reading it fetches
+in a local SQLite database (`~/.local/share/dexterm/history.db` on Linux,
+readable by you only). `glucose update` stores the last 24 hours, and
+`glucose watch` (below) recovers what it missed when restarted within 24 hours.
+
+```bash
+dexterm glucose history                      # last 24 hours, as a table
+dexterm glucose history --since 3h           # also 90m, 7d, 2w...
+dexterm glucose history --from 2026-11-01 --to "2026-11-08 12:00"
+dexterm glucose history --since 7d --format csv > week.csv   # or --format json
+dexterm glucose stats                        # last 14 days
+dexterm glucose stats --since 30d --json
+```
+
+`stats` shows the number of readings compared to the expected one every
+5 minutes, the average, standard deviation and coefficient of variation,
+min/max, and the time below, in and above the standard target range
+(70–180 mg/dL, i.e. 3.9–10.0 mmol/L). Values are stored in mg/dL and shown in
+your configured unit.
+
 ### Automatic updates
 
-`dexterm glucose watch` keeps the cache up to date until you stop it (Ctrl+C).
+`dexterm glucose watch` keeps the cache and the history up to date until you
+stop it (Ctrl+C).
 It follows the sensor: it asks for the next reading about 30 seconds after it
 is expected (every 5 minutes), keeps the Dexcom session open between requests,
 retries with an increasing delay (up to 15 minutes) when the network or

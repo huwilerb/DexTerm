@@ -1,10 +1,11 @@
 import datetime
 import json
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from dexterm.utils.files import atomic_write_json
 from dexterm.core.config import CLIENT_UPDATE_INTERVAL_MINUTES, GLUCOSE_FILE_PATH
 from dexterm.core.dexcom_client import DexcomClient
+from dexterm.core.history import add_readings, open_history
 from dexterm.core.settings import (
     Credentials,
     Metrics,
@@ -12,6 +13,7 @@ from dexterm.core.settings import (
     Settings,
 )
 from pydexcom import GlucoseReading
+from pydexcom.const import MAX_MINUTES
 
 
 def serialize_datetime(obj):
@@ -77,14 +79,15 @@ def transform_reading_data(metrics: Metrics, data: GlucoseReading) -> dict:
     return results
 
 
-def fetch_latest_glucose(credentials: Credentials) -> GlucoseReading:
-    """Fetch the latest glucose reading from API"""
-    client = DexcomClient(credentials)
-    data = client.fetch_latest_glucose()
-    if data is None:
+def fetch_readings(
+    credentials: Credentials, minutes: int = MAX_MINUTES
+) -> List[GlucoseReading]:
+    """Fetch the readings of the last `minutes` from the API, oldest first"""
+    readings = DexcomClient(credentials).fetch_readings(minutes)
+    if not readings:
         msg = "The API didn't return any data (no reading in the last 24 hours)"
         raise ValueError(msg)
-    return data
+    return readings
 
 
 def resolve_credentials(
@@ -100,15 +103,23 @@ def resolve_credentials(
     return credentials
 
 
-def update_glucose_data(settings: Settings, password: Optional[str] = None) -> dict:
-    """Update the glucose data in cache."""
-    credentials = resolve_credentials(settings, password)
+def update_glucose_data(
+    settings: Settings, password: Optional[str] = None
+) -> Tuple[dict, int]:
+    """Store the last 24 hours in the history and cache the latest reading.
 
-    glucose_data = fetch_latest_glucose(credentials)
-    formated_data = transform_reading_data(settings.metrics, glucose_data)
+    Returns the cached data and how many readings were new to the history.
+    """
+    credentials = resolve_credentials(settings, password)
+    readings = fetch_readings(credentials)
+
+    with open_history() as db:
+        new_count = add_readings(db, readings)
+
+    formated_data = transform_reading_data(settings.metrics, readings[-1])
     write_glucose_data(formated_data)
 
-    return formated_data
+    return formated_data, new_count
 
 
 def write_glucose_data(data: dict) -> None:

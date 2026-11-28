@@ -1,17 +1,21 @@
-"""Keep the glucose cache up to date by polling the Dexcom API.
+"""Keep the glucose cache and history up to date by polling the Dexcom API.
 
 The sensor sends a reading every 5 minutes, so instead of polling at a fixed
 interval the poller waits until shortly after the next reading is expected.
+Each poll asks for everything since the last stored reading (up to 24 hours),
+so readings missed while offline or stopped are recovered.
 """
 
 import datetime
 import logging
+import math
 import os
 import time
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 import requests
 from pydexcom import GlucoseReading
+from pydexcom.const import MAX_MINUTES
 from pydexcom.errors import (
     AccountError,
     ArgumentError,
@@ -22,6 +26,7 @@ from pydexcom.errors import (
 from dexterm.core.config import CLIENT_UPDATE_INTERVAL_MINUTES
 from dexterm.core.data import format_reading, transform_reading_data, write_glucose_data
 from dexterm.core.dexcom_client import DexcomClient
+from dexterm.core.history import add_readings, last_reading_time, open_history
 from dexterm.core.settings import Credentials, Metrics
 from dexterm.core.state import WatchState, write_watch_state
 
@@ -74,20 +79,28 @@ class Poller:
 
         self._client: Optional[DexcomClient] = None
         self._last_reading_time: Optional[datetime.datetime] = None
+        self._history_loaded = False
+        self._cache_written = False
         self._failures = 0
         self.state = WatchState(pid=os.getpid(), started_at=clock())
 
     def poll_once(self) -> datetime.timedelta:
-        """Fetch the latest reading once and return how long to wait."""
+        """Fetch the new readings once and return how long to wait."""
         now = self._clock()
         self.state.last_poll = now
+
+        if not self._history_loaded:
+            # Resume from the history, so a restart recovers what was missed
+            with open_history() as db:
+                self._last_reading_time = last_reading_time(db)
+            self._history_loaded = True
 
         try:
             if self._client is None:
                 # Creating the client logs in; it is then reused, and pydexcom
                 # renews the session by itself when it expires.
                 self._client = self._client_factory(self._credentials)
-            reading = self._client.fetch_latest_glucose()
+            readings = self._client.fetch_readings(self._minutes_to_fetch(now))
         except (AccountError, ArgumentError, ValueError) as error:
             if _is_transient(error):
                 return self._backoff(error)
@@ -100,14 +113,21 @@ class Poller:
         self.state.last_success = now
         self.state.last_error = None
 
-        if reading is None:
+        if readings:
+            self._store(readings, now)
+
+        if self._last_reading_time is None:
             logger.info("No reading in the last 24 hours")
             return READING_INTERVAL
 
-        if self._last_reading_time is None or reading.datetime > self._last_reading_time:
-            self._store(reading)
-
         return self._delay_until_next_reading(now)
+
+    def _minutes_to_fetch(self, now: datetime.datetime) -> int:
+        """Minutes since the last known reading, with a margin (max 24 hours)."""
+        if self._last_reading_time is None:
+            return MAX_MINUTES
+        elapsed = (now - self._last_reading_time).total_seconds() / 60
+        return max(1, min(math.ceil(elapsed) + 1, MAX_MINUTES))
 
     def _backoff(self, error: Exception) -> datetime.timedelta:
         self._failures += 1
@@ -116,15 +136,30 @@ class Poller:
         logger.warning("Fetch failed (%s), retrying in %s", self.state.last_error, delay)
         return delay
 
-    def _store(self, reading: GlucoseReading) -> None:
-        data = transform_reading_data(self._metrics, reading)
-        write_glucose_data(data)
-        self._last_reading_time = reading.datetime
-        logger.info(
-            "New reading: %s (measured at %s)",
-            format_reading(data),
-            reading.datetime.astimezone().strftime("%H:%M"),
+    def _store(self, readings: List[GlucoseReading], now: datetime.datetime) -> None:
+        with open_history() as db:
+            new_count = add_readings(db, readings, fetched_at=now)
+
+        newest = readings[-1]
+        is_new = (
+            self._last_reading_time is None or newest.datetime > self._last_reading_time
         )
+        if not is_new and self._cache_written:
+            return
+
+        data = transform_reading_data(self._metrics, newest)
+        write_glucose_data(data)
+        self._cache_written = True
+        self._last_reading_time = newest.datetime
+
+        if is_new:
+            logger.info(
+                "New reading: %s (measured at %s)",
+                format_reading(data),
+                newest.datetime.astimezone().strftime("%H:%M"),
+            )
+        if new_count > 1:
+            logger.info("%s readings added to the history", new_count)
 
     def _delay_until_next_reading(self, now: datetime.datetime) -> datetime.timedelta:
         assert self._last_reading_time is not None

@@ -4,7 +4,7 @@ import tempfile
 # Point platformdirs to a throwaway location *before* dexterm is imported, so
 # importing dexterm.core.config never touches the real user directories.
 _tmp = tempfile.mkdtemp(prefix="dexterm-tests-")
-for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
     os.environ[var] = os.path.join(_tmp, var.lower())
 
 import pytest  # noqa: E402
@@ -24,6 +24,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_settings, "SETTINGS_FILE_PATH", settings_file)
     monkeypatch.setattr(core_data, "GLUCOSE_FILE_PATH", glucose_file)
     monkeypatch.setattr(core_config, "WATCH_STATE_FILE_PATH", tmp_path / "watch_state.json")
+    monkeypatch.setattr(core_config, "HISTORY_FILE_PATH", tmp_path / "history.db")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
     monkeypatch.setitem(cli_settings.state, "verbose", False)
     monkeypatch.delenv(core_settings.ENV_USERNAME_KEY, raising=False)

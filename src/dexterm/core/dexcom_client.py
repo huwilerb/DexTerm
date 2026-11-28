@@ -1,5 +1,6 @@
 from typing import List, Optional, Protocol
-from pydexcom import Dexcom
+from pydexcom import Dexcom, GlucoseReading
+from pydexcom.const import MAX_MAX_COUNT, MAX_MINUTES
 from ..utils.yaml_utils import YAMLSerializableEnum
 
 from ruamel.yaml import YAML, yaml_object
@@ -47,5 +48,10 @@ class DexcomClient:
             region=credentials.user_region,  # type: ignore
         )
 
-    def fetch_latest_glucose(self):
-        return self.dexcom.get_latest_glucose_reading()
+    def fetch_readings(self, minutes: int = MAX_MINUTES) -> List[GlucoseReading]:
+        """Readings of the last `minutes` (at most 24 hours), oldest first."""
+        minutes = max(1, min(int(minutes), MAX_MINUTES))
+        readings = self.dexcom.get_glucose_readings(
+            minutes=minutes, max_count=MAX_MAX_COUNT
+        )
+        return sorted(readings, key=lambda reading: reading.datetime)

@@ -9,7 +9,7 @@ from pydexcom.errors import (
     ArgumentErrorEnum,
 )
 
-from dexterm.core import data, poller as poller_module
+from dexterm.core import data, history, poller as poller_module
 from dexterm.core.poller import FatalPollError, Poller
 from dexterm.core.settings import Credentials, Metrics
 from dexterm.core.state import read_watch_state
@@ -47,12 +47,16 @@ class FakeClock:
 
 
 class FakeClient:
-    """Returns (or raises) the scripted responses in order."""
+    """Returns (or raises) the scripted responses in order.
+
+    A response is a list of readings, a single reading or an exception.
+    """
 
     instances = 0
 
     def __init__(self, responses):
         self.responses = list(responses)
+        self.requested_minutes = []
 
     def factory(self, credentials):
         FakeClient.instances += 1
@@ -62,11 +66,16 @@ class FakeClient:
             raise self.responses.pop(0)
         return self
 
-    def fetch_latest_glucose(self):
+    def fetch_readings(self, minutes):
+        self.requested_minutes.append(minutes)
         response = self.responses.pop(0)
         if isinstance(response, BaseException):
             raise response
-        return response
+        if response is None:
+            return []
+        if not isinstance(response, list):
+            return [response]
+        return sorted(response, key=lambda reading: reading.datetime)
 
 
 def make_poller(responses, now=T0 + minutes(2)):
@@ -78,6 +87,7 @@ def make_poller(responses, now=T0 + minutes(2)):
         client_factory=client.factory,
         clock=clock,
     )
+    poller.fake_client = client
     return poller, clock
 
 
@@ -209,3 +219,68 @@ def test_run_records_fatal_error_in_state():
     state = read_watch_state()
     assert not state.running
     assert state.last_error == "Failed to authenticate"
+
+
+def stored_times():
+    with history.open_history() as db:
+        readings = history.get_readings(db, T0 - minutes(60 * 48), T0 + minutes(60 * 48))
+    return [reading.timestamp for reading in readings]
+
+
+def test_first_poll_asks_for_24_hours_and_stores_everything():
+    backlog = [reading_at(T0 - minutes(5 * i)) for i in range(3)]
+    poller, _ = make_poller([backlog])
+
+    poller.poll_once()
+
+    assert poller.fake_client.requested_minutes == [1440]
+    assert stored_times() == [T0 - minutes(10), T0 - minutes(5), T0]
+    assert data.read_glucose_data()["DT"] == T0.isoformat()
+
+
+def test_next_polls_only_ask_since_the_last_reading():
+    poller, clock = make_poller([reading_at(T0), reading_at(T0 + minutes(5))])
+    poller.poll_once()  # 10:02
+    clock.advance(minutes(4))  # 10:06
+
+    poller.poll_once()
+
+    assert poller.fake_client.requested_minutes == [1440, 7]
+
+
+def test_missed_readings_are_recovered_after_an_outage():
+    missed = [reading_at(T0 + minutes(5 * i)) for i in range(1, 7)]
+    poller, clock = make_poller(
+        [reading_at(T0), requests.ConnectionError("offline"), missed]
+    )
+    poller.poll_once()
+    clock.advance(minutes(4))
+    poller.poll_once()  # fails
+    clock.advance(minutes(26))  # 10:32
+
+    poller.poll_once()
+
+    assert poller.fake_client.requested_minutes[-1] == 33
+    assert len(stored_times()) == 7
+    assert data.read_glucose_data()["DT"] == (T0 + minutes(30)).isoformat()
+
+
+def test_restart_resumes_from_the_history():
+    first, _ = make_poller([reading_at(T0)])
+    first.poll_once()
+
+    second, _ = make_poller([reading_at(T0)], now=T0 + minutes(62))
+    second.poll_once()
+
+    assert second.fake_client.requested_minutes == [63]
+
+
+def test_restart_rewrites_a_missing_cache():
+    first, _ = make_poller([reading_at(T0)])
+    first.poll_once()
+    data.GLUCOSE_FILE_PATH.unlink()
+
+    second, _ = make_poller([reading_at(T0)], now=T0 + minutes(3))
+    second.poll_once()
+
+    assert data.read_glucose_data()["DT"] == T0.isoformat()

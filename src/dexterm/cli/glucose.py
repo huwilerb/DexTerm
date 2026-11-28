@@ -1,14 +1,22 @@
+import csv
 import datetime
+import io
 import json
 import logging
 import signal
-from typing import Annotated, Optional
+from enum import Enum
+from typing import Annotated, List, Optional
 
 import typer
 from pydexcom.errors import DexcomError
 from rich import print
+from rich.table import Table
 
-from dexterm.core.config import WATCH_FATAL_EXIT_CODE
+from dexterm.core.config import (
+    TARGET_HIGH_MG_DL,
+    TARGET_LOW_MG_DL,
+    WATCH_FATAL_EXIT_CODE,
+)
 from dexterm.core.data import (
     format_reading,
     is_stale,
@@ -17,9 +25,46 @@ from dexterm.core.data import (
     resolve_credentials,
     update_glucose_data,
 )
+from dexterm.core.dexcom_client import GlucoseUnit
+from dexterm.core.history import (
+    StoredReading,
+    first_reading_time,
+    format_value,
+    get_readings,
+    open_history,
+)
 from dexterm.core.poller import FatalPollError, Poller
 from dexterm.core.settings import get_settings
 from dexterm.core.state import active_watcher, read_watch_state
+from dexterm.core.stats import GlucoseStats, compute_stats
+from dexterm.utils.periods import resolve_period
+
+_DATE_FORMATS = [
+    "%Y-%m-%d",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%dT%H:%M",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+]
+Since = Annotated[
+    Optional[str],
+    typer.Option(help="Period ending now (or at --to), e.g. 90m, 3h, 7d, 2w"),
+]
+From = Annotated[
+    Optional[datetime.datetime],
+    typer.Option("--from", formats=_DATE_FORMATS, help="Start of the period (local time)"),
+]
+To = Annotated[
+    Optional[datetime.datetime],
+    typer.Option("--to", formats=_DATE_FORMATS, help="End of the period (local time)"),
+]
+
+
+class OutputFormat(str, Enum):
+    table = "table"
+    json = "json"
+    csv = "csv"
+
 
 AskPassword = Annotated[
     bool,
@@ -112,18 +157,18 @@ def update(
     ] = False,
     ask_password: AskPassword = False,
 ):
-    """Update the CGM value to cache"""
+    """Fetch the last 24 hours: latest value to cache, all readings to history"""
     settings = get_settings()
     password = typer.prompt("Password", hide_input=True) if ask_password else None
 
     try:
-        data = update_glucose_data(settings, password=password)
+        data, new_count = update_glucose_data(settings, password=password)
     except (ValueError, FileNotFoundError, DexcomError) as error:
         print(f"[red]Error:[/red] {error}")
         raise typer.Exit(code=1)
 
     if print_result:
-        typer.echo(format_reading(data))
+        typer.echo(f"{format_reading(data)} ({new_count} new readings in history)")
 
 
 def _stop_on_sigterm(signum: int, frame: Optional[object]) -> None:
@@ -169,3 +214,153 @@ def watch(ask_password: AskPassword = False):
         raise typer.Exit(code=WATCH_FATAL_EXIT_CODE)
     finally:
         signal.signal(signal.SIGTERM, previous_handler)
+
+
+def _period_or_exit(since, start, end, default):
+    try:
+        return resolve_period(since, start, end, default=default)
+    except ValueError as error:
+        raise typer.BadParameter(str(error))
+
+
+def _load_readings(start, end) -> List[StoredReading]:
+    with open_history() as db:
+        return get_readings(db, start, end)
+
+
+def _reading_dict(reading: StoredReading) -> dict:
+    return {
+        "timestamp": reading.timestamp.astimezone().isoformat(),
+        "mg_dl": reading.mg_dl,
+        "mmol_l": reading.mmol_l,
+        "trend": reading.trend_arrow,
+    }
+
+
+def _colored_value(mg_dl: int, unit: GlucoseUnit) -> str:
+    text = format_value(mg_dl, unit)
+    if mg_dl < TARGET_LOW_MG_DL:
+        return f"[red]{text}[/red]"
+    if mg_dl > TARGET_HIGH_MG_DL:
+        return f"[yellow]{text}[/yellow]"
+    return text
+
+
+@app.command()
+def history(
+    since: Since = None,
+    start: From = None,
+    end: To = None,
+    output: Annotated[
+        OutputFormat, typer.Option("--format", help="Output format")
+    ] = OutputFormat.table,
+):
+    """Show the stored readings of a period (default: last 24 hours)"""
+    start, end = _period_or_exit(since, start, end, default="24h")
+    readings = _load_readings(start, end)
+
+    if output == OutputFormat.json:
+        typer.echo(json.dumps([_reading_dict(r) for r in readings], ensure_ascii=False))
+        return
+    if output == OutputFormat.csv:
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=["timestamp", "mg_dl", "mmol_l", "trend"])
+        writer.writeheader()
+        writer.writerows(_reading_dict(r) for r in readings)
+        typer.echo(buffer.getvalue(), nl=False)
+        return
+
+    period = f"{start.astimezone():%Y-%m-%d %H:%M} → {end.astimezone():%Y-%m-%d %H:%M}"
+    if not readings:
+        print(f"No readings between {period}.")
+        return
+
+    unit = get_settings().metrics.glucose_unit
+    print(f"Glucose history, {period}")
+    table = Table()
+    table.add_column("Time")
+    table.add_column(unit.label, justify="right")
+    table.add_column("Trend", justify="center")
+    for reading in readings:
+        table.add_row(
+            f"{reading.timestamp.astimezone():%Y-%m-%d %H:%M}",
+            _colored_value(reading.mg_dl, unit),
+            reading.trend_arrow,
+        )
+    print(table)
+
+
+def _stats_dict(result: GlucoseStats) -> dict:
+    return {
+        "start": result.start.astimezone().isoformat(),
+        "end": result.end.astimezone().isoformat(),
+        "count": result.count,
+        "expected_count": result.expected_count,
+        "coverage": round(result.coverage, 3),
+        "mean_mg_dl": round(result.mean_mg_dl, 1),
+        "sd_mg_dl": round(result.sd_mg_dl, 1),
+        "cv": round(result.cv, 3),
+        "min_mg_dl": result.min_mg_dl,
+        "max_mg_dl": result.max_mg_dl,
+        "target_low_mg_dl": result.target_low_mg_dl,
+        "target_high_mg_dl": result.target_high_mg_dl,
+        "below_range": round(result.below_range, 3),
+        "in_range": round(result.in_range, 3),
+        "above_range": round(result.above_range, 3),
+    }
+
+
+@app.command()
+def stats(
+    since: Since = None,
+    start: From = None,
+    end: To = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print as JSON")] = False,
+):
+    """Summary of a period: average, variability, time in range (default: 14 days)"""
+    start, end = _period_or_exit(since, start, end, default="14d")
+    with open_history() as db:
+        readings = get_readings(db, start, end)
+        history_start = first_reading_time(db)
+    result = compute_stats(readings, start, end, history_start=history_start)
+
+    if as_json:
+        typer.echo(json.dumps(None if result is None else _stats_dict(result)))
+        return
+
+    period = f"{start.astimezone():%Y-%m-%d %H:%M} → {end.astimezone():%Y-%m-%d %H:%M}"
+    if result is None:
+        print(f"No readings between {period}.")
+        return
+
+    unit = get_settings().metrics.glucose_unit
+    label = unit.label
+    low = format_value(result.target_low_mg_dl, unit)
+    high = format_value(result.target_high_mg_dl, unit)
+
+    def pct(value: float) -> str:
+        return f"{value:.0%}"
+
+    rows = [
+        ("Period", period),
+        (
+            "Readings",
+            f"{result.count} of {result.expected_count} expected ({pct(result.coverage)})",
+        ),
+        ("Average", f"{format_value(result.mean_mg_dl, unit)} {label}"),
+        (
+            "Std deviation",
+            f"{format_value(result.sd_mg_dl, unit)} {label} (CV {pct(result.cv)})",
+        ),
+        (
+            "Min / Max",
+            f"{format_value(result.min_mg_dl, unit)} / "
+            f"{format_value(result.max_mg_dl, unit)} {label}",
+        ),
+        (f"Below {low}", f"[red]{pct(result.below_range)}[/red]"),
+        (f"In range {low}–{high}", f"[green]{pct(result.in_range)}[/green]"),
+        (f"Above {high}", f"[yellow]{pct(result.above_range)}[/yellow]"),
+    ]
+    width = max(len(name) for name, _ in rows) + 2
+    for name, value in rows:
+        print(f"{name + ':':<{width}}{value}")

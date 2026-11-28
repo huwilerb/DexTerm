@@ -93,7 +93,7 @@ def test_update_with_password_prompt(envfile):
     update_settings("credentials", "user_region", UserRegion.OUS)
 
     with mock.patch("dexterm.core.dexcom_client.Dexcom") as dexcom:
-        dexcom.return_value.get_latest_glucose_reading.return_value = make_reading()
+        dexcom.return_value.get_glucose_readings.return_value = [make_reading()]
         result = invoke(
             "glucose", "update", "--ask-password", "--print-result", input="override\n"
         )
@@ -113,7 +113,7 @@ def test_update_when_api_returns_nothing(envfile):
     update_settings("credentials", "user_region", UserRegion.US)
 
     with mock.patch("dexterm.core.dexcom_client.Dexcom") as dexcom:
-        dexcom.return_value.get_latest_glucose_reading.return_value = None
+        dexcom.return_value.get_glucose_readings.return_value = []
         result = invoke("glucose", "update")
 
     assert result.exit_code == 1
@@ -136,7 +136,7 @@ def test_update_uses_environment_variables(monkeypatch):
     update_settings("credentials", "user_region", UserRegion.US)
 
     with mock.patch("dexterm.core.dexcom_client.Dexcom") as dexcom:
-        dexcom.return_value.get_latest_glucose_reading.return_value = make_reading()
+        dexcom.return_value.get_glucose_readings.return_value = [make_reading()]
         result = invoke("glucose", "update")
 
     assert result.exit_code == 0, result.output
