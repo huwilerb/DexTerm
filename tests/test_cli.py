@@ -191,9 +191,13 @@ def test_status_reports_freshness(minutes_ago, expected):
 def test_target_range_in_user_unit():
     update_settings("metrics", "glucose_unit", core_settings.GlucoseUnit.mmol_l)
 
-    assert invoke("settings", "target-range", "3.9", "8").exit_code == 0
+    result = invoke("settings", "target-range", "3.9", "8")
+    assert result.exit_code == 0
+    assert "Target range set to 3.9-8.0 mmol/L" in result.output
     metrics = get_settings().metrics
     assert (metrics.target_low_mg_dl, metrics.target_high_mg_dl) == (70, 144)
+    # shown back in the user unit, not in mg/dL
+    assert "Target range='3.9-8.0 mmol/L'" in invoke("settings", "show").output
 
     assert invoke("settings", "target-range", "--reset").exit_code == 0
     metrics = get_settings().metrics

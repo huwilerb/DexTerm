@@ -179,8 +179,8 @@ def target_range(
     update_settings("metrics", "target_low_mg_dl", low_mg_dl)
     update_settings("metrics", "target_high_mg_dl", high_mg_dl)
 
-    if state["verbose"]:
-        print(
-            f"Target range: {format_value(low_mg_dl, unit)}-"
-            f"{format_value(high_mg_dl, unit)} {unit.label}"
-        )
+    # Always confirm: the stored value is in mg/dL and may be rounded
+    print(
+        f"Target range set to {format_value(low_mg_dl, unit)}-"
+        f"{format_value(high_mg_dl, unit)} {unit.label}"
+    )

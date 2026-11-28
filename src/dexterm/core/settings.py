@@ -8,6 +8,7 @@ from ruamel.yaml import YAML, yaml_object
 
 from dexterm.core.config import SETTINGS_FILE_PATH, TARGET_HIGH_MG_DL, TARGET_LOW_MG_DL
 from dexterm.core.dexcom_client import GlucoseUnit, UserRegion
+from dexterm.core.units import format_value
 
 
 yaml = YAML()
@@ -139,8 +140,10 @@ class Settings:
 
         yield "Credentials validity", creds.is_valid
         yield "Glucose unit value", self.metrics.glucose_unit.value
-        yield "Target range (mg/dL)", (
-            f"{self.metrics.target_low_mg_dl}-{self.metrics.target_high_mg_dl}"
+        unit = self.metrics.glucose_unit
+        yield "Target range", (
+            f"{format_value(self.metrics.target_low_mg_dl, unit)}-"
+            f"{format_value(self.metrics.target_high_mg_dl, unit)} {unit.label}"
         )
 
 
