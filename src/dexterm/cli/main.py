@@ -23,5 +23,14 @@ def main(
     settings.state["verbose"] = verbose
 
 
+@app.command()
+def tui():
+    """Open the terminal dashboard (reads local data, kept fed by `glucose watch`)"""
+    # Imported here so the other commands don't pay for loading Textual
+    from dexterm.tui.app import DexTermApp
+
+    DexTermApp().run()
+
+
 if __name__ == "__main__":
     app()

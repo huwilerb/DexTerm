@@ -45,7 +45,7 @@ from dexterm.core.poller import FatalPollError, Poller
 from dexterm.core.settings import Metrics, get_settings
 from dexterm.core.state import active_watcher, read_watch_state
 from dexterm.core.stats import GlucoseStats, compute_stats
-from dexterm.utils.periods import resolve_period
+from dexterm.utils.periods import format_age, resolve_period
 
 _DATE_FORMATS = [
     "%Y-%m-%d",
@@ -97,16 +97,6 @@ def _read_cache_or_exit() -> dict:
     return data
 
 
-def _format_age(age: datetime.timedelta) -> str:
-    minutes = int(age.total_seconds() // 60)
-    if minutes < 1:
-        return "just now"
-    if minutes < 60:
-        return f"{minutes} min ago"
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours} h {minutes:02d} min ago"
-
-
 def _print_watcher_status(now: datetime.datetime) -> None:
     state = read_watch_state()
     if state is None or not state.running:
@@ -136,8 +126,8 @@ def status():
     else:
         reading_time = parse_timestamp(data["DT"])
         fetch_time = parse_timestamp(data["WT"])
-        print(f"Last reading: {reading_time:%Y-%m-%d %H:%M} ({_format_age(now - reading_time)})")
-        print(f"Last update:  {fetch_time:%Y-%m-%d %H:%M} ({_format_age(now - fetch_time)})")
+        print(f"Last reading: {reading_time:%Y-%m-%d %H:%M} ({format_age(now - reading_time)})")
+        print(f"Last update:  {fetch_time:%Y-%m-%d %H:%M} ({format_age(now - fetch_time)})")
         if is_stale(data, now):
             print("Status:       [red]stale[/red]")
         else:

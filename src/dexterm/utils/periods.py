@@ -43,3 +43,14 @@ def resolve_period(
     if start >= end:
         raise ValueError("The start of the period must be before its end")
     return start, end
+
+
+def format_age(age: datetime.timedelta) -> str:
+    """How long ago, e.g. `just now`, `12 min ago`, `1 h 05 min ago`."""
+    minutes = int(age.total_seconds() // 60)
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{minutes} min ago"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min ago"

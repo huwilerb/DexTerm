@@ -13,6 +13,7 @@ dependencies = [
   "requests>=2.32.3",
   "rich>=13.9.4",
   "ruamel-yaml>=0.18.10",
+  "textual>=8.2.8",
   "typer>=0.15.1",
 ]
 

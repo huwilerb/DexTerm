@@ -48,6 +48,14 @@ def _date_form(span: datetime.timedelta) -> str:
     return "%d/%m"
 
 
+def _target_line(fig, y: float, x_start, x_end, color: str) -> None:
+    """Horizontal line drawn as a signal: plotext's own line() forces a
+    white background, unreadable on dark terminals."""
+    line = fig.signal([x_start, x_end], [y, y], marker=plt.marker("─", plt.pixel(foreground=color)))
+    line.lines()
+    fig.draw(line)
+
+
 def _dot(color: str):
     return plt.marker("•", plt.pixel(foreground=color))
 
@@ -84,6 +92,10 @@ def render_plot(
     xs = [_local_naive(reading.timestamp) for reading in readings]
     ys = [to_unit(reading.mg_dl, unit) for reading in readings]
 
+    # Target range first, so the readings are drawn over it
+    _target_line(fig, low, _local_naive(start), _local_naive(end), "red")
+    _target_line(fig, high, _local_naive(start), _local_naive(end), "yellow")
+
     curve = fig.signal(xs, ys, marker=_dot("cyan"))
     curve.lines()
     for index in gap_indices(readings):
@@ -98,9 +110,6 @@ def render_plot(
         points = [(x, y) for x, y, r in zip(xs, ys, readings) if keep(r)]
         if points:
             fig.draw(fig.signal([p[0] for p in points], [p[1] for p in points], marker=_dot(color_name)))
-
-    fig.line(low, pixel=plt.pixel(foreground="red"))
-    fig.line(high, pixel=plt.pixel(foreground="yellow"))
 
     # Keep the target lines in view even when every value is in range
     margin = to_unit(10, unit)
@@ -182,6 +191,11 @@ def render_profile(
         ys = [to_unit(item.percentiles[p], unit) for item in items]
         return fig.signal(xs, ys, marker=plt.marker(char, plt.pixel(foreground=color_name)))
 
+    low = to_unit(target_low_mg_dl, unit)
+    high = to_unit(target_high_mg_dl, unit)
+    _target_line(fig, low, 0, 24 * 60, "red")
+    _target_line(fig, high, 0, 24 * 60, "yellow")
+
     values = []
     for items in _segments(bins):
         # Each band: vertical lines from its upper curve down to its lower one
@@ -194,10 +208,6 @@ def render_profile(
         fig.draw(median)
         values += [to_unit(item.percentiles[p], unit) for item in items for p in (5, 95)]
 
-    low = to_unit(target_low_mg_dl, unit)
-    high = to_unit(target_high_mg_dl, unit)
-    fig.line(low, pixel=plt.pixel(foreground="red"))
-    fig.line(high, pixel=plt.pixel(foreground="yellow"))
 
     margin = to_unit(10, unit)
     fig.ruler("x").lim(0, 24 * 60)
