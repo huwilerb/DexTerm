@@ -49,7 +49,8 @@ def test_watch_stops_cleanly(configured):
 
 
 def test_watch_fatal_error_exit_code(configured):
-    with mock.patch.object(Poller, "run", side_effect=FatalPollError("Failed to authenticate")):
+    with mock.patch.object(Poller, "run", side_effect=FatalPollError("Failed to authenticate")), \
+            mock.patch("dexterm.cli.glucose.notify.send"):
         result = invoke("glucose", "watch")
 
     assert result.exit_code == WATCH_FATAL_EXIT_CODE

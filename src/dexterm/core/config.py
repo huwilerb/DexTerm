@@ -12,11 +12,13 @@ DATA_DIR = Path(user_data_dir(APP_NAME, ensure_exists=True))
 GLUCOSE_FILE = "glucose_data.json"
 SETTINGS_FILE = "settings.yaml"
 WATCH_STATE_FILE = "watch_state.json"
+ALARM_SNOOZE_FILE = "alarm_snooze.json"
 HISTORY_FILE = "history.db"
 
 GLUCOSE_FILE_PATH = CACHE_DIR.joinpath(GLUCOSE_FILE)
 SETTINGS_FILE_PATH = CONFIG_DIR.joinpath(SETTINGS_FILE)
 WATCH_STATE_FILE_PATH = STATE_DIR.joinpath(WATCH_STATE_FILE)
+ALARM_SNOOZE_FILE_PATH = STATE_DIR.joinpath(ALARM_SNOOZE_FILE)
 HISTORY_FILE_PATH = DATA_DIR.joinpath(HISTORY_FILE)
 
 

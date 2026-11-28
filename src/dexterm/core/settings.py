@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from typing import Any, List, Literal, Optional, Tuple
 from pathlib import Path
 import os
@@ -6,7 +6,7 @@ import rich.repr
 from dotenv import dotenv_values
 from ruamel.yaml import YAML, yaml_object
 
-from dexterm.core.config import SETTINGS_FILE_PATH
+from dexterm.core.config import SETTINGS_FILE_PATH, TARGET_HIGH_MG_DL, TARGET_LOW_MG_DL
 from dexterm.core.dexcom_client import GlucoseUnit, UserRegion
 
 
@@ -75,9 +75,29 @@ class Credentials:
 @yaml_object(yaml)
 @dataclass
 class Metrics:
-    """Store all metrics settings"""
+    """Store all metrics settings (glucose values in mg/dL)"""
 
     glucose_unit: GlucoseUnit = GlucoseUnit.mg_dl
+    target_low_mg_dl: int = TARGET_LOW_MG_DL
+    target_high_mg_dl: int = TARGET_HIGH_MG_DL
+
+
+@yaml_object(yaml)
+@dataclass
+class Alarms:
+    """Alarm settings (glucose values in mg/dL)"""
+
+    urgent_low_mg_dl: int = 55  # always enabled
+    low_enabled: bool = True
+    low_mg_dl: int = 70
+    high_enabled: bool = True
+    high_mg_dl: int = 250
+    fast_change_enabled: bool = False
+    stale_enabled: bool = True
+    stale_minutes: int = 20
+    notify_recovery: bool = True
+    desktop_enabled: bool = True
+    command: Optional[str] = None
 
 
 @yaml_object(yaml)
@@ -85,6 +105,7 @@ class Metrics:
 class Settings:
     credentials: Credentials = field(default_factory=Credentials)
     metrics: Metrics = field(default_factory=Metrics)
+    alarms: Alarms = field(default_factory=Alarms)
 
     def __rich_repr__(self) -> rich.repr.Result:
         envfile_path = self.credentials.envfile_path
@@ -118,6 +139,9 @@ class Settings:
 
         yield "Credentials validity", creds.is_valid
         yield "Glucose unit value", self.metrics.glucose_unit.value
+        yield "Target range (mg/dL)", (
+            f"{self.metrics.target_low_mg_dl}-{self.metrics.target_high_mg_dl}"
+        )
 
 
 def write_user_settings(settings: Settings) -> None:
@@ -134,12 +158,32 @@ def get_settings() -> Settings:
 
     if data is None:
         return Settings()
-    else:
-        return data
+    _fill_missing_fields(data)
+    return data
+
+
+def _fill_missing_fields(obj: Any) -> None:
+    """Give default values to fields missing from an older settings file.
+
+    ruamel builds dataclasses without calling __init__, so a field added
+    after the file was written (a new section, a new option) would be missing.
+    """
+    if not is_dataclass(obj):
+        return
+    for item in fields(obj):
+        if item.name not in vars(obj):
+            if item.default is not MISSING:
+                value = item.default
+            elif item.default_factory is not MISSING:
+                value = item.default_factory()
+            else:
+                continue
+            setattr(obj, item.name, value)
+        _fill_missing_fields(getattr(obj, item.name))
 
 
 def update_settings(
-    componant: Literal["credentials", "metrics"],
+    componant: Literal["credentials", "metrics", "alarms"],
     key: str,
     new_value: Any,
 ) -> Tuple[Any, Any]:

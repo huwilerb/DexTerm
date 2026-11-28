@@ -22,8 +22,8 @@ providing a seamless experience for managing and tracking blood sugar levels.
   customizable time ranges.✅
 - **Terminal Plotting**: Visualize glucose data directly in the terminal using
   `plotext`, plus one-line sparklines.✅
-- **Alarms and Notifications**: Set alarms for high/low glucose levels
-  (feature in development).❌
+- **Alarms and Notifications**: Alarms for urgent low, low, high, fast changes
+  and missing data, as desktop notifications or through your own command.✅
 
 ## Installation
 
@@ -61,6 +61,9 @@ dexterm settings user-region ous      # us, ous (outside US) or jp
 dexterm settings glucose-unit mmol_l  # mg_dl (default) or mmol_l
 dexterm settings show                 # check that "Credentials validity" is True
 ```
+
+Set the target range used by `stats` and the charts, in your unit:
+`dexterm settings target-range 3.9 10` (default 70–180 mg/dL).
 
 Every setting command accepts `--reset` to restore its default value, and
 `dexterm settings reset` removes the whole settings file.
@@ -149,6 +152,55 @@ journalctl --user -u dexterm.service -f   # logs
 The service can't ask for a password and doesn't see your shell variables:
 configure an env file with `dexterm settings envfile`. To remove it, run
 `systemctl --user disable --now dexterm.service`, then `dexterm service uninstall`.
+
+### Alarms
+
+> [!warning]
+> DexTerm alarms are a convenience on top of the Dexcom app alarms, **never a
+> replacement**. They come a few minutes after the sensor (sensor → phone →
+> Dexcom servers → DexTerm), and they stay silent when the computer sleeps,
+> the network is down or the watcher is not running. Keep the Dexcom app
+> alarms on.
+
+Alarms are checked by `dexterm glucose watch` (or the systemd service) after
+every poll:
+
+| Alarm | Default | Repeats while it lasts |
+|---|---|---|
+| Urgent low (always on) | ≤ 55 mg/dL (3.1 mmol/L) | every 5 min |
+| Low | ≤ 70 mg/dL (3.9 mmol/L) | every 15 min |
+| High | ≥ 250 mg/dL (13.9 mmol/L) | every 2 h |
+| Fast change (off by default) | Dexcom ↓↓ or ↑↑ trend | every 30 min |
+| No data | no new reading for 20 min, or the watcher stopped on an error | every 30 min |
+
+An alarm ends once the value is 5 mg/dL past its threshold, so a value
+hovering around it doesn't trigger a series of alarms. A notification tells
+when the value is back in range (`dexterm alarm disable recovery` to turn it
+off). The defaults are starting points, not recommendations: set them to
+what you and your care team decided.
+
+```bash
+dexterm alarm show                 # settings, snoozes, active alarms
+dexterm alarm set low 4.2          # in your unit; also urgent-low, high
+dexterm alarm set stale 30         # minutes without data
+dexterm alarm enable fast          # or disable; also low, high, stale, recovery, desktop
+dexterm alarm snooze high 2h       # or `snooze all 1h`; urgent low: 30 min max
+dexterm alarm unsnooze
+dexterm alarm test                 # sends a test notification through every channel
+```
+
+Notifications go to the watcher logs, to the desktop (`notify-send` on Linux,
+critical urgency for urgent lows; macOS notifications) and, optionally, to a
+command of yours, which gets the details in `DEXTERM_ALARM`, `DEXTERM_EVENT`
+(`alarm`, `recovered` or `test`), `DEXTERM_URGENT`, `DEXTERM_TITLE`,
+`DEXTERM_MESSAGE`, `DEXTERM_VALUE`, `DEXTERM_VALUE_MG_DL`, `DEXTERM_UNIT`,
+`DEXTERM_TREND` and `DEXTERM_TIME`. For example, to get them on your phone
+with [ntfy](https://ntfy.sh):
+
+```bash
+dexterm alarm command 'curl -s -H "Title: $DEXTERM_TITLE" -d "$DEXTERM_MESSAGE" ntfy.sh/<your-private-topic>'
+dexterm alarm test
+```
 
 Add `--verbose` (or `-v`) before the sub-command for more output, e.g.
 `dexterm -v settings username alice`.

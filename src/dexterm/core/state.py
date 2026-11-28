@@ -4,8 +4,8 @@ import datetime
 import json
 import os
 import sys
-from dataclasses import asdict, dataclass, fields
-from typing import Optional
+from dataclasses import asdict, dataclass, field, fields
+from typing import List, Optional
 
 from dexterm.core import config
 from dexterm.utils.files import atomic_write_json
@@ -22,6 +22,7 @@ class WatchState:
     last_success: Optional[datetime.datetime] = None
     next_poll: Optional[datetime.datetime] = None
     last_error: Optional[str] = None
+    active_alarms: List[str] = field(default_factory=list)
 
     @property
     def is_alive(self) -> bool:

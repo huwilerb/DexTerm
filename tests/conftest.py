@@ -25,6 +25,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(core_data, "GLUCOSE_FILE_PATH", glucose_file)
     monkeypatch.setattr(core_config, "WATCH_STATE_FILE_PATH", tmp_path / "watch_state.json")
     monkeypatch.setattr(core_config, "HISTORY_FILE_PATH", tmp_path / "history.db")
+    monkeypatch.setattr(core_config, "ALARM_SNOOZE_FILE_PATH", tmp_path / "alarm_snooze.json")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
     monkeypatch.setitem(cli_settings.state, "verbose", False)
     monkeypatch.delenv(core_settings.ENV_USERNAME_KEY, raising=False)
@@ -37,3 +38,20 @@ def envfile(tmp_path):
     path = tmp_path / "creds.env"
     path.write_text("DEXTERM_USERNAME=bob\nDEXTERM_PASSWORD=secret123\n")
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_real_notifications(monkeypatch):
+    """Never pop real desktop notifications from the tests."""
+    import subprocess
+
+    from dexterm.core import notify
+
+    real_run = subprocess.run
+
+    def guarded_run(command, *args, **kwargs):
+        if isinstance(command, list) and command and command[0] in ("notify-send", "osascript"):
+            raise AssertionError("a test tried to send a real desktop notification")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(notify.subprocess, "run", guarded_run)

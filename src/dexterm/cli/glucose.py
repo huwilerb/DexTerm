@@ -15,11 +15,7 @@ from pydexcom.errors import DexcomError
 from rich import print
 from rich.table import Table
 
-from dexterm.core.config import (
-    TARGET_HIGH_MG_DL,
-    TARGET_LOW_MG_DL,
-    WATCH_FATAL_EXIT_CODE,
-)
+from dexterm.core.config import WATCH_FATAL_EXIT_CODE
 from dexterm.core.data import (
     format_reading,
     is_stale,
@@ -36,9 +32,11 @@ from dexterm.core.history import (
     get_readings,
     open_history,
 )
+from dexterm.core import notify
+from dexterm.core.alarms import AlarmKind, Event, Notification
 from dexterm.core.plotting import render_plot, sparkline
 from dexterm.core.poller import FatalPollError, Poller
-from dexterm.core.settings import get_settings
+from dexterm.core.settings import Metrics, get_settings
 from dexterm.core.state import active_watcher, read_watch_state
 from dexterm.core.stats import GlucoseStats, compute_stats
 from dexterm.utils.periods import resolve_period
@@ -117,6 +115,8 @@ def _print_watcher_status(now: datetime.datetime) -> None:
 
     if state is not None and state.last_error:
         print(f"Last error:   [red]{state.last_error}[/red]")
+    if state is not None and state.is_alive and state.active_alarms:
+        print(f"Alarms:       [red]{', '.join(state.active_alarms)}[/red]")
 
 
 @app.command()
@@ -224,13 +224,20 @@ def watch(ask_password: AskPassword = False):
     # systemd stops services with SIGTERM: handle it like Ctrl+C
     previous_handler = signal.signal(signal.SIGTERM, _stop_on_sigterm)
 
-    poller = Poller(credentials, settings.metrics)
+    poller = Poller(credentials, settings.metrics, alarms=settings.alarms)
     try:
         poller.run()
     except KeyboardInterrupt:
         print("Watcher stopped.")
     except FatalPollError as error:
         print(f"[red]Error:[/red] {error}")
+        # Nothing will be watched anymore: say it, unless alarms are off
+        if settings.alarms.stale_enabled:
+            notify.send(
+                [Notification(AlarmKind.stale, Event.alarm, poller.latest, f"watcher stopped: {error}")],
+                settings.alarms,
+                settings.metrics.glucose_unit,
+            )
         raise typer.Exit(code=WATCH_FATAL_EXIT_CODE)
     finally:
         signal.signal(signal.SIGTERM, previous_handler)
@@ -257,11 +264,11 @@ def _reading_dict(reading: StoredReading) -> dict:
     }
 
 
-def _colored_value(mg_dl: int, unit: GlucoseUnit) -> str:
-    text = format_value(mg_dl, unit)
-    if mg_dl < TARGET_LOW_MG_DL:
+def _colored_value(mg_dl: int, metrics: Metrics) -> str:
+    text = format_value(mg_dl, metrics.glucose_unit)
+    if mg_dl < metrics.target_low_mg_dl:
         return f"[red]{text}[/red]"
-    if mg_dl > TARGET_HIGH_MG_DL:
+    if mg_dl > metrics.target_high_mg_dl:
         return f"[yellow]{text}[/yellow]"
     return text
 
@@ -295,7 +302,8 @@ def history(
         print(f"No readings between {period}.")
         return
 
-    unit = get_settings().metrics.glucose_unit
+    metrics = get_settings().metrics
+    unit = metrics.glucose_unit
     print(f"Glucose history, {period}")
     table = Table()
     table.add_column("Time")
@@ -304,7 +312,7 @@ def history(
     for reading in readings:
         table.add_row(
             f"{reading.timestamp.astimezone():%Y-%m-%d %H:%M}",
-            _colored_value(reading.mg_dl, unit),
+            _colored_value(reading.mg_dl, metrics),
             reading.trend_arrow,
         )
     print(table)
@@ -342,7 +350,15 @@ def stats(
     with open_history() as db:
         readings = get_readings(db, start, end)
         history_start = first_reading_time(db)
-    result = compute_stats(readings, start, end, history_start=history_start)
+    metrics = get_settings().metrics
+    result = compute_stats(
+        readings,
+        start,
+        end,
+        history_start=history_start,
+        target_low_mg_dl=metrics.target_low_mg_dl,
+        target_high_mg_dl=metrics.target_high_mg_dl,
+    )
 
     if as_json:
         typer.echo(json.dumps(None if result is None else _stats_dict(result)))
@@ -353,7 +369,7 @@ def stats(
         print(f"No readings between {period}.")
         return
 
-    unit = get_settings().metrics.glucose_unit
+    unit = metrics.glucose_unit
     label = unit.label
     low = format_value(result.target_low_mg_dl, unit)
     high = format_value(result.target_high_mg_dl, unit)
@@ -407,12 +423,14 @@ def plot(
         return
 
     terminal = shutil.get_terminal_size((100, 30))
-    unit = get_settings().metrics.glucose_unit
+    metrics = get_settings().metrics
     chart = render_plot(
         readings,
         start,
         end,
-        unit,
+        metrics.glucose_unit,
+        target_low_mg_dl=metrics.target_low_mg_dl,
+        target_high_mg_dl=metrics.target_high_mg_dl,
         width=width or terminal.columns,
         height=height or max(12, min(terminal.lines - 4, 30)),
         color=sys.stdout.isatty() and "NO_COLOR" not in os.environ,

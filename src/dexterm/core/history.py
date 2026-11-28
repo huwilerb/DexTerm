@@ -17,6 +17,7 @@ from pydexcom.const import MMOL_L_CONVERSION_FACTOR, TREND_ARROWS
 
 from dexterm.core import config
 from dexterm.core.dexcom_client import GlucoseUnit
+from dexterm.core.units import format_value, to_unit  # noqa: F401 (re-exported)
 
 SCHEMA_VERSION = 1
 
@@ -30,20 +31,6 @@ _MIGRATIONS = {
         );
     """,
 }
-
-
-def to_unit(mg_dl: float, unit: GlucoseUnit) -> float:
-    """A mg/dL value converted to `unit` (mmol/L rounded to 0.1)."""
-    if unit == GlucoseUnit.mmol_l:
-        return round(mg_dl * MMOL_L_CONVERSION_FACTOR, 1)
-    return mg_dl
-
-
-def format_value(mg_dl: float, unit: GlucoseUnit) -> str:
-    """A mg/dL value shown in `unit`, without the unit label."""
-    if unit == GlucoseUnit.mmol_l:
-        return f"{mg_dl * MMOL_L_CONVERSION_FACTOR:.1f}"
-    return f"{round(mg_dl)}"
 
 
 @dataclass(frozen=True)
@@ -149,3 +136,13 @@ def first_reading_time(db: sqlite3.Connection) -> Optional[datetime.datetime]:
 def last_reading_time(db: sqlite3.Connection) -> Optional[datetime.datetime]:
     (value,) = db.execute("SELECT MAX(timestamp) FROM readings").fetchone()
     return None if value is None else _from_epoch(value)
+
+
+def latest_reading(db: sqlite3.Connection) -> Optional[StoredReading]:
+    row = db.execute(
+        "SELECT timestamp, mg_dl, trend FROM readings ORDER BY timestamp DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    timestamp, mg_dl, trend = row
+    return StoredReading(_from_epoch(timestamp), mg_dl, trend)

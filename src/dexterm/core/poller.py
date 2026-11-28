@@ -26,8 +26,10 @@ from pydexcom.errors import (
 from dexterm.core.config import CLIENT_UPDATE_INTERVAL_MINUTES
 from dexterm.core.data import format_reading, transform_reading_data, write_glucose_data
 from dexterm.core.dexcom_client import DexcomClient
-from dexterm.core.history import add_readings, last_reading_time, open_history
-from dexterm.core.settings import Credentials, Metrics
+from dexterm.core import alarms as alarm_engine
+from dexterm.core import notify
+from dexterm.core.history import StoredReading, add_readings, latest_reading, open_history
+from dexterm.core.settings import Alarms, Credentials, Metrics
 from dexterm.core.state import WatchState, write_watch_state
 
 logger = logging.getLogger(__name__)
@@ -70,29 +72,71 @@ class Poller:
         client_factory: Callable[[Credentials], DexcomClient] = DexcomClient,
         clock: Callable[[], datetime.datetime] = _now,
         wait: Callable[[float], None] = time.sleep,
+        alarms: Optional[Alarms] = None,
+        notifier: Optional[Callable[[List[alarm_engine.Notification]], None]] = None,
     ) -> None:
         self._credentials = credentials
         self._metrics = metrics
         self._client_factory = client_factory
         self._clock = clock
         self._wait = wait
+        self._alarms = alarms
+        self._notifier = notifier or self._send_notifications
 
         self._client: Optional[DexcomClient] = None
         self._last_reading_time: Optional[datetime.datetime] = None
+        self.latest: Optional[StoredReading] = None
+        self._active_alarms: alarm_engine.Active = {}
         self._history_loaded = False
         self._cache_written = False
         self._failures = 0
         self.state = WatchState(pid=os.getpid(), started_at=clock())
 
     def poll_once(self) -> datetime.timedelta:
-        """Fetch the new readings once and return how long to wait."""
+        """Fetch the new readings, check the alarms, return how long to wait."""
         now = self._clock()
+        delay = self._fetch(now)
+        if self._alarms is not None:
+            delay = self._check_alarms(now, delay)
+        return delay
+
+    def _send_notifications(self, notifications: List[alarm_engine.Notification]) -> None:
+        assert self._alarms is not None
+        notify.send(notifications, self._alarms, self._metrics.glucose_unit)
+
+    def _check_alarms(
+        self, now: datetime.datetime, delay: datetime.timedelta
+    ) -> datetime.timedelta:
+        assert self._alarms is not None
+        data_since = self._last_reading_time or self.state.started_at
+        notifications, self._active_alarms = alarm_engine.evaluate(
+            self._alarms,
+            now=now,
+            reading=self.latest,
+            data_since=data_since,
+            active=self._active_alarms,
+            snoozes=alarm_engine.read_snoozes(now),
+            error=self.state.last_error,
+        )
+        self.state.active_alarms = [kind.value for kind in self._active_alarms]
+        if notifications:
+            self._notifier(notifications)
+
+        # Don't let a long backoff delay the missing data alarm
+        until_alarm = alarm_engine.next_check_delay(
+            self._alarms, now=now, data_since=data_since, active=self._active_alarms
+        )
+        return min(delay, until_alarm) if until_alarm is not None else delay
+
+    def _fetch(self, now: datetime.datetime) -> datetime.timedelta:
         self.state.last_poll = now
 
         if not self._history_loaded:
             # Resume from the history, so a restart recovers what was missed
             with open_history() as db:
-                self._last_reading_time = last_reading_time(db)
+                self.latest = latest_reading(db)
+            if self.latest is not None:
+                self._last_reading_time = self.latest.timestamp
             self._history_loaded = True
 
         try:
@@ -151,6 +195,7 @@ class Poller:
         write_glucose_data(data)
         self._cache_written = True
         self._last_reading_time = newest.datetime
+        self.latest = StoredReading(newest.datetime, newest.mg_dl, newest.trend)
 
         if is_new:
             logger.info(

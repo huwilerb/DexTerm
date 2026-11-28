@@ -284,3 +284,49 @@ def test_restart_rewrites_a_missing_cache():
     second.poll_once()
 
     assert data.read_glucose_data()["DT"] == T0.isoformat()
+
+
+def make_alarm_poller(responses, now=T0 + minutes(2), **alarm_settings):
+    from dexterm.core.settings import Alarms
+
+    clock = FakeClock(now)
+    client = FakeClient(responses)
+    sent = []
+    poller = Poller(
+        Credentials(),
+        Metrics(),
+        client_factory=client.factory,
+        clock=clock,
+        alarms=Alarms(**alarm_settings),
+        notifier=sent.extend,
+    )
+    return poller, clock, sent
+
+
+def test_poller_sends_alarms():
+    poller, clock, sent = make_alarm_poller([reading_at(T0, mg_dl=60), reading_at(T0 + minutes(5), mg_dl=120)])
+
+    poller.poll_once()
+    assert [(n.kind.value, n.event.value) for n in sent] == [("low", "alarm")]
+    assert poller.state.active_alarms == ["low"]
+
+    clock.advance(minutes(4))
+    poller.poll_once()
+    assert [(n.kind.value, n.event.value) for n in sent][-1] == ("low", "recovered")
+    assert poller.state.active_alarms == []
+
+
+def test_backoff_does_not_delay_the_missing_data_alarm():
+    errors = [requests.ConnectionError("offline") for _ in range(6)]
+    poller, clock, sent = make_alarm_poller([reading_at(T0)] + errors)
+    poller.poll_once()  # reading at 10:00, polled at 10:02
+
+    delays = []
+    for _ in range(6):
+        clock.advance(delays[-1] if delays else minutes(4))
+        delays.append(poller.poll_once())
+
+    # Without alarms the backoff would reach 15 min; the alarm is due at 10:20
+    assert clock.now <= T0 + minutes(21)
+    assert any(n.kind.value == "stale" for n in sent)
+    assert sent[-1].detail == "offline"

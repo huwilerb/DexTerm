@@ -62,3 +62,24 @@ def test_missing_fields():
     creds = Credentials(client_username="bob")
     assert creds.missing_fields == ["password", "user region"]
     assert not creds.is_valid
+
+
+def test_older_settings_file_gets_new_defaults():
+    core_settings.SETTINGS_FILE_PATH.write_text(
+        "!Settings\n"
+        "credentials: !Credentials\n"
+        "  user_region: !UserRegion OUS\n"
+        "metrics: !Metrics\n"
+        "  glucose_unit: !GlucoseUnit mmol_l\n"
+    )
+
+    settings = get_settings()
+
+    assert settings.metrics.glucose_unit is GlucoseUnit.mmol_l
+    assert settings.metrics.target_low_mg_dl == 70
+    assert settings.alarms.low_mg_dl == 70
+    assert settings.alarms.command is None
+    # and it can be updated and saved again
+    update_settings("alarms", "high_mg_dl", 240)
+    assert get_settings().alarms.high_mg_dl == 240
+    assert get_settings().credentials.user_region is UserRegion.OUS

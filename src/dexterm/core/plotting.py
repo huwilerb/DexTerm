@@ -60,10 +60,12 @@ def render_plot(
     width: int,
     height: int,
     color: bool = True,
+    target_low_mg_dl: int = TARGET_LOW_MG_DL,
+    target_high_mg_dl: int = TARGET_HIGH_MG_DL,
 ) -> str:
     """Glucose curve over [start, end] with the target range, as a string."""
-    low = to_unit(TARGET_LOW_MG_DL, unit)
-    high = to_unit(TARGET_HIGH_MG_DL, unit)
+    low = to_unit(target_low_mg_dl, unit)
+    high = to_unit(target_high_mg_dl, unit)
 
     # The size is always given explicitly (the CLI reads the terminal size
     # itself), so plotext must not cap it to the terminal it detects
@@ -89,8 +91,8 @@ def render_plot(
 
     # Out of range readings drawn again on top, in their own color
     for color_name, keep in (
-        ("red", lambda r: r.mg_dl < TARGET_LOW_MG_DL),
-        ("yellow", lambda r: r.mg_dl > TARGET_HIGH_MG_DL),
+        ("red", lambda r: r.mg_dl < target_low_mg_dl),
+        ("yellow", lambda r: r.mg_dl > target_high_mg_dl),
     ):
         points = [(x, y) for x, y, r in zip(xs, ys, readings) if keep(r)]
         if points:

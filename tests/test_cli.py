@@ -186,3 +186,22 @@ def test_status_reports_freshness(minutes_ago, expected):
     assert result.exit_code == 0
     assert expected in result.output
     assert f"{minutes_ago} min ago" in result.output
+
+
+def test_target_range_in_user_unit():
+    update_settings("metrics", "glucose_unit", core_settings.GlucoseUnit.mmol_l)
+
+    assert invoke("settings", "target-range", "3.9", "8").exit_code == 0
+    metrics = get_settings().metrics
+    assert (metrics.target_low_mg_dl, metrics.target_high_mg_dl) == (70, 144)
+
+    assert invoke("settings", "target-range", "--reset").exit_code == 0
+    metrics = get_settings().metrics
+    assert (metrics.target_low_mg_dl, metrics.target_high_mg_dl) == (70, 180)
+
+
+@pytest.mark.parametrize(
+    "args", [["180", "70"], ["70"], ["10", "180"], ["70", "500"], ["70", "180", "--reset"]]
+)
+def test_target_range_validation(args):
+    assert invoke("settings", "target-range", *args).exit_code == 2

@@ -6,6 +6,8 @@ from rich import print
 from dexterm.core.settings import get_settings, update_settings
 from dexterm.core.config import SETTINGS_FILE_PATH
 from dexterm.core.dexcom_client import GlucoseUnit, UserRegion
+from dexterm.core.config import TARGET_HIGH_MG_DL, TARGET_LOW_MG_DL
+from dexterm.core.units import MAX_MG_DL, MIN_MG_DL, format_value, from_unit
 
 app = typer.Typer()
 state = {"verbose": False}
@@ -135,3 +137,50 @@ def user_region(
 
     if state["verbose"]:
         print(f"Updated user_region from {old_value} to {new_value}")
+
+
+def parse_glucose(value: float, unit: GlucoseUnit, name: str) -> int:
+    """A value typed in the user unit, checked and converted to mg/dL."""
+    mg_dl = from_unit(value, unit)
+    if not MIN_MG_DL <= mg_dl <= MAX_MG_DL:
+        low, high = format_value(MIN_MG_DL, unit), format_value(MAX_MG_DL, unit)
+        raise typer.BadParameter(f"{name} must be between {low} and {high} {unit.label}")
+    return mg_dl
+
+
+@app.command()
+def target_range(
+    low: Annotated[
+        Optional[float], typer.Argument(help="Lower bound, in your glucose unit")
+    ] = None,
+    high: Annotated[
+        Optional[float], typer.Argument(help="Upper bound, in your glucose unit")
+    ] = None,
+    reset: Annotated[bool, typer.Option()] = False,
+):
+    """Set the target range used by stats and charts. --reset for 70-180 mg/dL"""
+    settings = get_settings()
+    unit = settings.metrics.glucose_unit
+
+    if reset:
+        if low is not None or high is not None:
+            raise typer.BadParameter("Give either a range or --reset, not both.")
+        low_mg_dl, high_mg_dl = TARGET_LOW_MG_DL, TARGET_HIGH_MG_DL
+    else:
+        if low is None or high is None:
+            raise typer.BadParameter(
+                "Give both bounds (e.g. `3.9 10` or `70 180`), or --reset."
+            )
+        low_mg_dl = parse_glucose(low, unit, "The lower bound")
+        high_mg_dl = parse_glucose(high, unit, "The upper bound")
+        if low_mg_dl >= high_mg_dl:
+            raise typer.BadParameter("The lower bound must be below the upper bound.")
+
+    update_settings("metrics", "target_low_mg_dl", low_mg_dl)
+    update_settings("metrics", "target_high_mg_dl", high_mg_dl)
+
+    if state["verbose"]:
+        print(
+            f"Target range: {format_value(low_mg_dl, unit)}-"
+            f"{format_value(high_mg_dl, unit)} {unit.label}"
+        )
